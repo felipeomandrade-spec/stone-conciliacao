@@ -26,20 +26,26 @@ FERIADOS = {
     "2027-10-12","2027-11-02","2027-11-15","2027-11-20","2027-12-25",
 }
 
+import zlib, base64
+
 DADOS_DIR = "/tmp/stone_dados"
 os.makedirs(DADOS_DIR, exist_ok=True)
 
-def salvar_dados(chave, dados):
-    path = os.path.join(DADOS_DIR, f"{chave}.json")
-    with open(path, "w") as f:
-        json.dump(dados, f)
+def salvar_vendas_sessao(vendas):
+    raw = json.dumps(vendas, separators=(',',':'))
+    compressed = base64.b64encode(zlib.compress(raw.encode())).decode()
+    session["vd"] = compressed
+    session.modified = True
 
-def carregar_dados(chave):
-    path = os.path.join(DADOS_DIR, f"{chave}.json")
-    if not os.path.exists(path):
+def get_vendas():
+    compressed = session.get("vd")
+    if not compressed:
         return []
-    with open(path) as f:
-        return json.load(f)
+    try:
+        raw = zlib.decompress(base64.b64decode(compressed))
+        return json.loads(raw)
+    except:
+        return []
 
 def is_util(ds):
     d = date.fromisoformat(ds)
@@ -284,16 +290,14 @@ def upload():
     if stats["ok"] == 0:
         flash(f"Nenhuma transacao encontrada. Puladas:{stats.get('skip',0)} Erros:{stats.get('erro',0)}", "erro")
         return redirect(url_for("index"))
-    chave = uuid.uuid4().hex
-    salvar_dados(chave, vendas)
-    session["vendas_chave"] = chave
+    salvar_vendas_sessao(vendas)
     flash(f"{stats['ok']} transacoes carregadas com sucesso.", "ok")
     return redirect(url_for("index"))
 
 @app.route("/limpar")
 @login_required
 def limpar():
-    session.pop("vendas_chave", None)
+    session.pop("vd", None)
     flash("Dados limpos.", "ok")
     return redirect(url_for("index"))
 
