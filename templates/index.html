@@ -164,6 +164,9 @@ tr:hover td{background:#fafaf8}
 
     {% if not conectado %}
       <div class="info-box">Conecte o Conta Azul no topo da página para habilitar o processamento automático.</div>
+      {% if not ca_configurado %}
+      <div class="warn-box">⚠️ Variáveis CA_CLIENT_ID e CA_CLIENT_SECRET não encontradas. Verifique as variáveis no Railway.</div>
+      {% endif %}
       <a href="/conectar" class="btn btn-primary">Conectar Conta Azul</a>
     {% else %}
       <div class="info-box">
