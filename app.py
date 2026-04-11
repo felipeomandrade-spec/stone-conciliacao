@@ -7,13 +7,13 @@ from openpyxl import load_workbook
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "troque-esta-chave-secreta")
 
-CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID", "")
-CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET", "")
+CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID") or "cdoqrn3ddfacphir50eg4o9bo"
+CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET") or "8fj09ijp88fstf0e15ftf4o4s09ec2cathqposmsk79vkuou1tr"
 CA_AUTH_URL      = "https://auth.contaazul.com/oauth2/authorize"
 CA_TOKEN_URL     = "https://auth.contaazul.com/oauth2/token"
 CA_API_BASE      = "https://api-v2.contaazul.com"
-CA_REDIRECT_URI  = os.environ.get("CA_REDIRECT_URI", "http://localhost:5000/callback")
-APP_PASSWORD     = os.environ.get("APP_PASSWORD", "stone2024")
+CA_REDIRECT_URI  = os.environ.get("CA_REDIRECT_URI") or "https://web-production-8931e.up.railway.app/callback"
+APP_PASSWORD     = os.environ.get("APP_PASSWORD") or "stone2024"
 
 FERIADOS = {
     "2025-01-01","2025-04-18","2025-04-21","2025-05-01","2025-06-19",
@@ -286,15 +286,13 @@ def limpar():
 @app.route("/conectar")
 @login_required
 def conectar():
-    client_id    = os.environ.get("CA_CLIENT_ID", "")
-    redirect_uri = os.environ.get("CA_REDIRECT_URI", "")
-    if not client_id:
+    if not CA_CLIENT_ID:
         flash("Configure CA_CLIENT_ID e CA_CLIENT_SECRET.", "erro")
         return redirect(url_for("index"))
     state = uuid.uuid4().hex
     session["oauth_state"] = state
-    url = (f"{CA_AUTH_URL}?response_type=code&client_id={client_id}"
-           f"&redirect_uri={redirect_uri}&scope=financeiro&state={state}")
+    url = (f"{CA_AUTH_URL}?response_type=code&client_id={CA_CLIENT_ID}"
+           f"&redirect_uri={CA_REDIRECT_URI}&scope=financeiro&state={state}")
     return redirect(url)
 
 @app.route("/callback")
@@ -307,9 +305,9 @@ def callback():
         flash("Autorização cancelada.", "erro"); return redirect(url_for("index"))
     r = requests.post(CA_TOKEN_URL, data={
         "grant_type": "authorization_code", "code": code,
-        "redirect_uri": os.environ.get("CA_REDIRECT_URI", ""),
-        "client_id": os.environ.get("CA_CLIENT_ID", ""),
-        "client_secret": os.environ.get("CA_CLIENT_SECRET", ""),
+        "redirect_uri": CA_REDIRECT_URI,
+        "client_id": CA_CLIENT_ID,
+        "client_secret": CA_CLIENT_SECRET,
     }, timeout=15)
     if not r.ok:
         flash(f"Erro ao obter token: {r.text[:200]}", "erro"); return redirect(url_for("index"))
