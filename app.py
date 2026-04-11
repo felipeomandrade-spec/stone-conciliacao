@@ -256,10 +256,15 @@ def logout():
 @app.route("/")
 @login_required
 def index():
+    import json
+    try:
+        vendas = json.loads(session.get("vendas_json", "[]"))
+    except:
+        vendas = []
     return render_template("index.html",
         conectado=bool(session.get("ca_access")),
-        ca_configurado=bool(os.environ.get("CA_CLIENT_ID")),
-        vendas=session.get("vendas", []),
+        ca_configurado=bool(CA_CLIENT_ID),
+        vendas=vendas,
         resultado=session.pop("resultado", None),
     )
 
@@ -278,15 +283,22 @@ def upload():
         try: os.remove(caminho)
         except: pass
     if "erro" in stats:
-        flash(stats["erro"], "erro"); return redirect(url_for("index"))
-    session["vendas"] = vendas
-    flash(f"{stats['ok']} transações carregadas. Skip:{stats.get('skip',0)} Erro:{stats.get('erro',0)}", "ok")
+        flash(stats["erro"], "erro")
+        return redirect(url_for("index"))
+    if stats["ok"] == 0:
+        flash(f"Nenhuma transação encontrada. Skip:{stats.get('skip',0)} Erro:{stats.get('erro',0)}", "erro")
+        return redirect(url_for("index"))
+    # Serializa vendas como JSON no cookie (compacto)
+    import json
+    session["vendas_json"] = json.dumps(vendas)
+    session.modified = True
+    flash(f"{stats['ok']} transações carregadas com sucesso.", "ok")
     return redirect(url_for("index"))
 
 @app.route("/limpar")
 @login_required
 def limpar():
-    session.pop("vendas", None)
+    session.pop("vendas_json", None)
     flash("Dados limpos.", "ok")
     return redirect(url_for("index"))
 
@@ -345,7 +357,11 @@ def api_contas():
 @app.route("/processar", methods=["POST"])
 @login_required
 def processar():
-    vendas_stone = session.get("vendas", [])
+    import json
+    try:
+        vendas_stone = json.loads(session.get("vendas_json", "[]"))
+    except:
+        vendas_stone = []
     if not vendas_stone:
         flash("Importe o Excel da Stone primeiro.", "erro")
         return redirect(url_for("index"))
