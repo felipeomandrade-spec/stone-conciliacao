@@ -7,8 +7,8 @@ from openpyxl import load_workbook
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "troque-esta-chave-secreta")
 
-CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID") or "cdoqrn3ddfacphir50eg4o9bo"
-CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET") or "8fj09ijp88fstf0e15ftf4o4s09ec2cathqposmsk79vkuou1tr"
+CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID") or "76ign1707cn1v2qb6lgutfk7m9"
+CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET") or "cvu7ahkg3mukmmndaimg21enede6sn6sgq51e2l11mte2hbp56l"
 CA_AUTH_URL      = "https://auth.contaazul.com/oauth2/authorize"
 CA_TOKEN_URL     = "https://auth.contaazul.com/oauth2/token"
 CA_API_BASE      = "https://api-v2.contaazul.com"
@@ -293,7 +293,7 @@ def conectar():
     state = uuid.uuid4().hex
     session["oauth_state"] = state
     url = (f"{CA_AUTH_URL}?response_type=code&client_id={CA_CLIENT_ID}"
-           f"&redirect_uri={CA_REDIRECT_URI}&scope=financeiro&state={state}")
+           f"&redirect_uri={CA_REDIRECT_URI}&scope=openid+profile+financeiro&state={state}")
     return redirect(url)
 
 @app.route("/callback")
