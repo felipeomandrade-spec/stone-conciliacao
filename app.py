@@ -5,14 +5,16 @@ from flask import Flask, request, redirect, url_for, session, render_template, f
 from openpyxl import load_workbook
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "troque-esta-chave-secreta")
+app.secret_key = os.environ.get("SECRET_KEY") or "stone-conciliacao-chave-secreta-2026"
+app.config["PERMANENT_SESSION_LIFETIME"] = 86400
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
 CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID") or "76ign1707cn1v2qb6lgutfk7m9"
 CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET") or "cvu7ahkg3mukmmndaimg21enede6sn6sgq51e2l11mte2hbp56l"
 CA_AUTH_URL      = "https://auth.contaazul.com/login"
 CA_TOKEN_URL     = "https://auth.contaazul.com/oauth2/token"
 CA_API_BASE      = "https://api-v2.contaazul.com"
-CA_REDIRECT_URI  = os.environ.get("CA_REDIRECT_URI") or "https://web-production-8931e.up.railway.app/callback"
+CA_REDIRECT_URI  = os.environ.get("CA_REDIRECT_URI") or "https://stone-conciliacao.onrender.com/callback"
 APP_PASSWORD     = os.environ.get("APP_PASSWORD") or "stone2024"
 
 FERIADOS = {
@@ -240,6 +242,7 @@ def login():
     erro = None
     if request.method == "POST":
         if request.form.get("senha") == (os.environ.get("APP_PASSWORD") or "stone2024"):
+            session.permanent = True
             session["autenticado"] = True
             return redirect(url_for("index"))
         erro = "Senha incorreta."
