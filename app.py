@@ -9,7 +9,7 @@ app.secret_key = os.environ.get("SECRET_KEY", "troque-esta-chave-secreta")
 
 CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID") or "76ign1707cn1v2qb6lgutfk7m9"
 CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET") or "cvu7ahkg3mukmmndaimg21enede6sn6sgq51e2l11mte2hbp56l"
-CA_AUTH_URL      = "https://auth.contaazul.com/oauth2/authorize"
+CA_AUTH_URL      = "https://auth.contaazul.com/login"
 CA_TOKEN_URL     = "https://auth.contaazul.com/oauth2/token"
 CA_API_BASE      = "https://api-v2.contaazul.com"
 CA_REDIRECT_URI  = os.environ.get("CA_REDIRECT_URI") or "https://web-production-8931e.up.railway.app/callback"
@@ -293,7 +293,7 @@ def conectar():
     state = uuid.uuid4().hex
     session["oauth_state"] = state
     url = (f"{CA_AUTH_URL}?response_type=code&client_id={CA_CLIENT_ID}"
-           f"&redirect_uri={CA_REDIRECT_URI}&scope=openid+profile+financeiro&state={state}")
+           f"&redirect_uri={CA_REDIRECT_URI}&scope=openid+profile+aws.cognito.signin.user.admin&state={state}")
     return redirect(url)
 
 @app.route("/callback")
