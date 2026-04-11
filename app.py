@@ -43,6 +43,9 @@ def parseBR(v):
     return float(str(v).replace(",", ".")) or 0.0
 
 def parse_data_stone(s):
+    # Aceita objeto datetime do Excel
+    if hasattr(s, 'strftime'):
+        return s.strftime('%Y-%m-%d')
     m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(s or ""))
     return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else None
 
@@ -82,7 +85,7 @@ def processar_excel(caminho):
     for row in rows[1:]:
         if not row or all(c is None or c == "" for c in row): continue
         stat = str(row[I["stat"]] or "").strip().lower()
-        if stat and stat != "aprovada":
+        if stat and stat not in ("aprovada", "approved", ""):
             stats["skip"] += 1; continue
         dv = parse_data_stone(row[I["data"]])
         if not dv: stats["erro"] += 1; continue
