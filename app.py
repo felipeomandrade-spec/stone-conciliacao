@@ -221,7 +221,17 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/debug-env")
+def debug_env():
+    return {
+        "CA_CLIENT_ID": os.environ.get("CA_CLIENT_ID", "NAO_ENCONTRADO"),
+        "CA_CLIENT_ID_len": len(os.environ.get("CA_CLIENT_ID", "")),
+        "APP_PASSWORD": "SET" if os.environ.get("APP_PASSWORD") else "NAO_SET",
+        "SECRET_KEY": "SET" if os.environ.get("SECRET_KEY") else "NAO_SET",
+        "all_keys": [k for k in os.environ.keys() if k.startswith("CA_") or k in ("APP_PASSWORD","SECRET_KEY")],
+    }
+
+
 def login():
     erro = None
     if request.method == "POST":
