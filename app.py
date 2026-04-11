@@ -274,7 +274,7 @@ def upload():
     if "erro" in stats:
         flash(stats["erro"], "erro"); return redirect(url_for("index"))
     session["vendas"] = vendas
-    flash(f"{stats['ok']} transações carregadas da Stone. Pronto para processar.", "ok")
+    flash(f"{stats['ok']} transações carregadas. Skip:{stats.get('skip',0)} Erro:{stats.get('erro',0)}", "ok")
     return redirect(url_for("index"))
 
 @app.route("/limpar")
