@@ -232,10 +232,11 @@ def debug_env():
     }
 
 
+@app.route("/login", methods=["GET", "POST"])
 def login():
     erro = None
     if request.method == "POST":
-        if request.form.get("senha") == os.environ.get("APP_PASSWORD", "stone2024"):
+        if request.form.get("senha") == (os.environ.get("APP_PASSWORD") or "stone2024"):
             session["autenticado"] = True
             return redirect(url_for("index"))
         erro = "Senha incorreta."
