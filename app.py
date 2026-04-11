@@ -225,7 +225,7 @@ def login_required(f):
 def login():
     erro = None
     if request.method == "POST":
-        if request.form.get("senha") == APP_PASSWORD:
+        if request.form.get("senha") == os.environ.get("APP_PASSWORD", "stone2024"):
             session["autenticado"] = True
             return redirect(url_for("index"))
         erro = "Senha incorreta."
@@ -241,6 +241,7 @@ def logout():
 def index():
     return render_template("index.html",
         conectado=bool(session.get("ca_access")),
+        ca_configurado=bool(os.environ.get("CA_CLIENT_ID")),
         vendas=session.get("vendas", []),
         resultado=session.pop("resultado", None),
     )
@@ -275,13 +276,15 @@ def limpar():
 @app.route("/conectar")
 @login_required
 def conectar():
-    if not CA_CLIENT_ID:
+    client_id    = os.environ.get("CA_CLIENT_ID", "")
+    redirect_uri = os.environ.get("CA_REDIRECT_URI", "")
+    if not client_id:
         flash("Configure CA_CLIENT_ID e CA_CLIENT_SECRET.", "erro")
         return redirect(url_for("index"))
     state = uuid.uuid4().hex
     session["oauth_state"] = state
-    url = (f"{CA_AUTH_URL}?response_type=code&client_id={CA_CLIENT_ID}"
-           f"&redirect_uri={CA_REDIRECT_URI}&scope=financeiro&state={state}")
+    url = (f"{CA_AUTH_URL}?response_type=code&client_id={client_id}"
+           f"&redirect_uri={redirect_uri}&scope=financeiro&state={state}")
     return redirect(url)
 
 @app.route("/callback")
@@ -294,8 +297,9 @@ def callback():
         flash("Autorização cancelada.", "erro"); return redirect(url_for("index"))
     r = requests.post(CA_TOKEN_URL, data={
         "grant_type": "authorization_code", "code": code,
-        "redirect_uri": CA_REDIRECT_URI,
-        "client_id": CA_CLIENT_ID, "client_secret": CA_CLIENT_SECRET,
+        "redirect_uri": os.environ.get("CA_REDIRECT_URI", ""),
+        "client_id": os.environ.get("CA_CLIENT_ID", ""),
+        "client_secret": os.environ.get("CA_CLIENT_SECRET", ""),
     }, timeout=15)
     if not r.ok:
         flash(f"Erro ao obter token: {r.text[:200]}", "erro"); return redirect(url_for("index"))
