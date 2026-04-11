@@ -1,4 +1,4 @@
-import os, re, time, uuid, requests
+import os, re, time, uuid, json, requests
 from datetime import date, timedelta
 from functools import wraps
 from flask import Flask, request, redirect, url_for, session, render_template, flash, jsonify
@@ -26,6 +26,21 @@ FERIADOS = {
     "2027-10-12","2027-11-02","2027-11-15","2027-11-20","2027-12-25",
 }
 
+DADOS_DIR = "/tmp/stone_dados"
+os.makedirs(DADOS_DIR, exist_ok=True)
+
+def salvar_dados(chave, dados):
+    path = os.path.join(DADOS_DIR, f"{chave}.json")
+    with open(path, "w") as f:
+        json.dump(dados, f)
+
+def carregar_dados(chave):
+    path = os.path.join(DADOS_DIR, f"{chave}.json")
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return json.load(f)
+
 def is_util(ds):
     d = date.fromisoformat(ds)
     return d.weekday() < 5 and ds not in FERIADOS
@@ -45,7 +60,6 @@ def parseBR(v):
     return float(str(v).replace(",", ".")) or 0.0
 
 def parse_data_stone(s):
-    # Aceita objeto datetime do Excel
     if hasattr(s, 'strftime'):
         return s.strftime('%Y-%m-%d')
     m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(s or ""))
@@ -82,7 +96,7 @@ def processar_excel(caminho):
     }
     miss = [k for k, v in I.items() if v == -1]
     if miss:
-        return [], {"erro": f"Colunas não encontradas: {', '.join(miss)}"}
+        return [], {"erro": f"Colunas nao encontradas: {', '.join(miss)}"}
     vendas, stats = [], {"ok": 0, "skip": 0, "erro": 0}
     for row in rows[1:]:
         if not row or all(c is None or c == "" for c in row): continue
@@ -185,37 +199,26 @@ def atualizar_parcela(id_parcela, versao, data_receb, bruto, liquido, taxa, meto
     return r.ok, r.status_code, r.text[:400]
 
 def cruzar(vendas_stone, contas_ca):
-    """
-    Cruza contas a receber do CA com transações da Stone pelo valor bruto.
-    Usa data de competência como desempate quando há múltiplos candidatos.
-    """
-    # Índice Stone por valor bruto → lista de candidatos
     idx_stone = {}
     for v in vendas_stone:
         k = round(v["bruto"], 2)
         idx_stone.setdefault(k, []).append(v)
-
     matches, sem_match = [], []
     for conta in contas_ca:
         valor = round(float(conta.get("total") or conta.get("nao_pago") or 0), 2)
         data_comp = (conta.get("data_competencia") or "")[:10]
         candidatos = [c for c in idx_stone.get(valor, []) if not c.get("_usado")]
-
         match = None
-        # 1º: bate por valor + data de competência
         for c in candidatos:
             if c["dv"] == data_comp:
                 match = c; break
-        # 2º: primeiro disponível com mesmo valor
         if not match and candidatos:
             match = candidatos[0]
-
         if match:
             match["_usado"] = True
             matches.append({"conta": conta, "stone": match})
         else:
             sem_match.append(conta)
-
     return matches, sem_match
 
 def login_required(f):
@@ -226,16 +229,10 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated
 
-@app.route("/debug-env")
-def debug_env():
-    return {
-        "CA_CLIENT_ID": os.environ.get("CA_CLIENT_ID", "NAO_ENCONTRADO"),
-        "CA_CLIENT_ID_len": len(os.environ.get("CA_CLIENT_ID", "")),
-        "APP_PASSWORD": "SET" if os.environ.get("APP_PASSWORD") else "NAO_SET",
-        "SECRET_KEY": "SET" if os.environ.get("SECRET_KEY") else "NAO_SET",
-        "all_keys": [k for k in os.environ.keys() if k.startswith("CA_") or k in ("APP_PASSWORD","SECRET_KEY")],
-    }
-
+def get_vendas():
+    chave = session.get("vendas_chave")
+    if not chave: return []
+    return carregar_dados(chave)
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -256,11 +253,7 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    import json
-    try:
-        vendas = json.loads(session.get("vendas_json", "[]"))
-    except:
-        vendas = []
+    vendas = get_vendas()
     return render_template("index.html",
         conectado=bool(session.get("ca_access")),
         ca_configurado=bool(CA_CLIENT_ID),
@@ -273,12 +266,15 @@ def index():
 def upload():
     arquivo = request.files.get("arquivo")
     if not arquivo or not arquivo.filename.endswith(".xlsx"):
-        flash("Envie um arquivo .xlsx válido.", "erro")
+        flash("Envie um arquivo .xlsx valido.", "erro")
         return redirect(url_for("index"))
     caminho = f"/tmp/stone_{uuid.uuid4().hex}.xlsx"
     arquivo.save(caminho)
     try:
         vendas, stats = processar_excel(caminho)
+    except Exception as e:
+        flash(f"Erro ao processar: {str(e)}", "erro")
+        return redirect(url_for("index"))
     finally:
         try: os.remove(caminho)
         except: pass
@@ -286,28 +282,24 @@ def upload():
         flash(stats["erro"], "erro")
         return redirect(url_for("index"))
     if stats["ok"] == 0:
-        flash(f"Nenhuma transação encontrada. Skip:{stats.get('skip',0)} Erro:{stats.get('erro',0)}", "erro")
+        flash(f"Nenhuma transacao encontrada. Puladas:{stats.get('skip',0)} Erros:{stats.get('erro',0)}", "erro")
         return redirect(url_for("index"))
-    # Serializa vendas como JSON no cookie (compacto)
-    import json
-    session["vendas_json"] = json.dumps(vendas)
-    session.modified = True
-    flash(f"{stats['ok']} transações carregadas com sucesso.", "ok")
+    chave = uuid.uuid4().hex
+    salvar_dados(chave, vendas)
+    session["vendas_chave"] = chave
+    flash(f"{stats['ok']} transacoes carregadas com sucesso.", "ok")
     return redirect(url_for("index"))
 
 @app.route("/limpar")
 @login_required
 def limpar():
-    session.pop("vendas_json", None)
+    session.pop("vendas_chave", None)
     flash("Dados limpos.", "ok")
     return redirect(url_for("index"))
 
 @app.route("/conectar")
 @login_required
 def conectar():
-    if not CA_CLIENT_ID:
-        flash("Configure CA_CLIENT_ID e CA_CLIENT_SECRET.", "erro")
-        return redirect(url_for("index"))
     state = uuid.uuid4().hex
     session["oauth_state"] = state
     url = (f"{CA_AUTH_URL}?response_type=code&client_id={CA_CLIENT_ID}"
@@ -321,7 +313,7 @@ def callback():
         flash("Falha OAuth.", "erro"); return redirect(url_for("index"))
     code = request.args.get("code")
     if not code:
-        flash("Autorização cancelada.", "erro"); return redirect(url_for("index"))
+        flash("Autorizacao cancelada.", "erro"); return redirect(url_for("index"))
     r = requests.post(CA_TOKEN_URL, data={
         "grant_type": "authorization_code", "code": code,
         "redirect_uri": CA_REDIRECT_URI,
@@ -332,7 +324,7 @@ def callback():
         flash(f"Erro ao obter token: {r.text[:200]}", "erro"); return redirect(url_for("index"))
     d = r.json()
     salvar_tokens(d["access_token"], d.get("refresh_token", ""), d.get("expires_in", 3600))
-    flash("Conta Azul conectado com sucesso!", "ok")
+    flash("Conta Azul conectado!", "ok")
     return redirect(url_for("index"))
 
 @app.route("/desconectar")
@@ -340,7 +332,7 @@ def callback():
 def desconectar():
     for k in ("ca_access", "ca_refresh", "ca_expiry"):
         session.pop(k, None)
-    flash("Desconectado do Conta Azul.", "ok")
+    flash("Desconectado.", "ok")
     return redirect(url_for("index"))
 
 @app.route("/api/contas-financeiras")
@@ -357,40 +349,26 @@ def api_contas():
 @app.route("/processar", methods=["POST"])
 @login_required
 def processar():
-    import json
-    try:
-        vendas_stone = json.loads(session.get("vendas_json", "[]"))
-    except:
-        vendas_stone = []
+    vendas_stone = get_vendas()
     if not vendas_stone:
         flash("Importe o Excel da Stone primeiro.", "erro")
         return redirect(url_for("index"))
-
     id_conta = request.form.get("id_conta")
     data_de  = request.form.get("data_de")
     data_ate = request.form.get("data_ate")
-
     if not all([id_conta, data_de, data_ate]):
-        flash("Preencha todos os campos antes de processar.", "erro")
+        flash("Preencha todos os campos.", "erro")
         return redirect(url_for("index"))
-
     try:
-        # 1. Busca contas a receber em aberto no Conta Azul
         contas_ca = buscar_contas_abertas(data_de, data_ate)
         if not contas_ca:
             flash(f"Nenhuma conta a receber em aberto entre {data_de} e {data_ate}.", "erro")
             return redirect(url_for("index"))
-
-        # 2. Cruza Stone x Conta Azul
         matches, sem_match = cruzar(vendas_stone, contas_ca)
-
-        # 3. Atualiza cada match via API
         ok_count, erros, detalhes = 0, [], []
-
         for m in matches:
             conta = m["conta"]
             stone = m["stone"]
-
             parcelas = buscar_parcelas_evento(conta["id"])
             if not parcelas:
                 erros.append(f"Sem parcelas: {conta.get('descricao', conta['id'])}")
@@ -399,22 +377,16 @@ def processar():
                     "bruto": stone["bruto"], "liquido": stone["liquido"],
                     "taxa": stone["taxa"], "recebimento": stone["recebimento"],
                     "tipo": stone["tipo"], "bandeira": stone["bandeira"],
-                    "status": "erro", "detalhe": "Parcela não encontrada",
+                    "status": "erro", "detalhe": "Parcela nao encontrada",
                 })
                 continue
-
             parcela = parcelas[0]
             sucesso, status_code, body = atualizar_parcela(
-                id_parcela = parcela["id"],
-                versao     = parcela.get("versao", 1),
-                data_receb = stone["recebimento"],
-                bruto      = stone["bruto"],
-                liquido    = stone["liquido"],
-                taxa       = stone["taxa"],
-                metodo     = stone["metodo"],
-                id_conta   = id_conta,
+                id_parcela=parcela["id"], versao=parcela.get("versao", 1),
+                data_receb=stone["recebimento"], bruto=stone["bruto"],
+                liquido=stone["liquido"], taxa=stone["taxa"],
+                metodo=stone["metodo"], id_conta=id_conta,
             )
-
             detalhes.append({
                 "descricao": conta.get("descricao", "—"),
                 "bruto": stone["bruto"], "liquido": stone["liquido"],
@@ -423,26 +395,18 @@ def processar():
                 "status": "ok" if sucesso else "erro",
                 "detalhe": "" if sucesso else f"HTTP {status_code}: {body}",
             })
-
-            if sucesso:
-                ok_count += 1
-            else:
-                erros.append(f"{conta.get('descricao','?')}: HTTP {status_code}")
-
+            if sucesso: ok_count += 1
+            else: erros.append(f"{conta.get('descricao','?')}: HTTP {status_code}")
         session["resultado"] = {
-            "ok": ok_count,
-            "erros": erros,
+            "ok": ok_count, "erros": erros,
             "sem_match": [c.get("descricao", c.get("id", "?")) for c in sem_match],
             "detalhes": detalhes,
-            "total_ca": len(contas_ca),
-            "total_stone": len(vendas_stone),
+            "total_ca": len(contas_ca), "total_stone": len(vendas_stone),
         }
-
     except PermissionError as e:
         flash(str(e), "erro")
     except Exception as e:
         flash(f"Erro inesperado: {str(e)}", "erro")
-
     return redirect(url_for("index"))
 
 if __name__ == "__main__":
