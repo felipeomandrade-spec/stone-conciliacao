@@ -332,6 +332,8 @@ def index():
 @app.route("/upload", methods=["POST"])
 @login_required
 def upload():
+    import sys
+    print("[UPLOAD] iniciado", file=sys.stderr)
     arquivo = request.files.get("arquivo")
     if not arquivo or not arquivo.filename.endswith(".xlsx"):
         flash("Envie um arquivo .xlsx valido.", "erro")
@@ -340,7 +342,9 @@ def upload():
     arquivo.save(caminho)
     try:
         vendas, stats = processar_excel(caminho)
+        print(f"[UPLOAD] stats={stats} vendas={len(vendas)}", file=sys.stderr)
     except Exception as e:
+        print(f"[UPLOAD] erro={e}", file=sys.stderr)
         flash(f"Erro ao processar: {str(e)}", "erro")
         return redirect("/")
     finally:
@@ -350,20 +354,12 @@ def upload():
         flash(stats["erro"], "erro")
         return redirect("/")
     if stats["ok"] == 0:
-        flash(f"Nenhuma transacao encontrada. Puladas:{stats.get('skip',0)} Erros:{stats.get('erro',0)}", "erro")
+        flash(f"Nenhuma transacao encontrada. Puladas:{stats.get('skip',0)}", "erro")
         return redirect("/")
     salvar_vendas_sessao(vendas)
-    # Verifica tamanho total da sessao
-    import sys
-    total_sessao = sum(len(str(v)) for v in session.values())
-    print(f"[UPLOAD] vendas={len(vendas)} vd_len={len(session.get('vd',''))} sessao_total={total_sessao}", file=sys.stderr)
+    print(f"[UPLOAD] vd_len={len(session.get('vd',''))}", file=sys.stderr)
     flash(f"{stats['ok']} transacoes carregadas.", "ok")
-    from flask import make_response
-    resp = make_response(f"""<!DOCTYPE html><html><head>
-    <meta charset="UTF-8">
-    <script>window.location.replace('/');</script>
-    </head><body>Carregando...</body></html>""")
-    return resp
+    return redirect("/")
 
 @app.route("/limpar")
 @login_required
