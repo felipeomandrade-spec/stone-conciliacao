@@ -252,18 +252,17 @@ def diagnostico():
     conteudo = arquivo.read()
     resultado = f"Nome: {arquivo.filename}<br>Tamanho: {len(conteudo)} bytes<br>"
     try:
-        from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(conteudo), read_only=True)
-        ws = wb.active
-        rows = list(ws.iter_rows(values_only=True))
-        wb.close()
-        resultado += f"Linhas: {len(rows)}<br>"
-        resultado += f"Header: {rows[0]}<br>"
-        if len(rows) > 1:
-            resultado += f"Linha 2: {rows[1]}<br>"
-            resultado += f"Status linha 2: {rows[1][15]}<br>"
+        caminho = f"/tmp/diag_{uuid.uuid4().hex}.xlsx"
+        with open(caminho, 'wb') as f:
+            f.write(conteudo)
+        vendas, stats = processar_excel(caminho)
+        os.remove(caminho)
+        resultado += f"Stats: {stats}<br>"
+        resultado += f"Vendas processadas: {len(vendas)}<br>"
+        if vendas:
+            resultado += f"Primeira venda: {vendas[0]}<br>"
     except Exception as e:
-        resultado += f"Erro: {e}<br>"
+        resultado += f"Erro em processar_excel: {e}<br>"
     return resultado
 
 
