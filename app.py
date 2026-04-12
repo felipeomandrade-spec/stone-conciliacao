@@ -274,7 +274,34 @@ def diagnostico():
     return resultado
 
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/teste-upload", methods=["GET", "POST"])
+def teste_upload():
+    if request.method == "GET":
+        return '''<form method="POST" enctype="multipart/form-data">
+        <input type="file" name="arquivo"><button type="submit">Testar Upload</button></form>'''
+    import sys
+    print("[TESTE-UPLOAD] iniciado", file=sys.stderr)
+    arquivo = request.files.get("arquivo")
+    if not arquivo:
+        return "Nenhum arquivo"
+    caminho = f"/tmp/teste_{uuid.uuid4().hex}.xlsx"
+    arquivo.save(caminho)
+    try:
+        vendas, stats = processar_excel(caminho)
+        print(f"[TESTE-UPLOAD] stats={stats} vendas={len(vendas)}", file=sys.stderr)
+        salvar_vendas_sessao(vendas)
+        vd_len = len(session.get("vd", ""))
+        print(f"[TESTE-UPLOAD] vd_len={vd_len}", file=sys.stderr)
+        recuperado = get_vendas()
+        print(f"[TESTE-UPLOAD] recuperado={len(recuperado)}", file=sys.stderr)
+        return f"Stats: {stats}<br>Vendas: {len(vendas)}<br>Cookie: {vd_len} bytes<br>Recuperado: {len(recuperado)}<br><a href='/'>Ir para home</a>"
+    except Exception as e:
+        return f"Erro: {e}"
+    finally:
+        try: os.remove(caminho)
+        except: pass
+
+
 def login():
     erro = None
     if request.method == "POST":
