@@ -248,7 +248,7 @@ def diagnostico():
     arquivo = request.files.get("arquivo")
     if not arquivo:
         return "Nenhum arquivo recebido"
-    import io
+    import io, zlib, base64
     conteudo = arquivo.read()
     resultado = f"Nome: {arquivo.filename}<br>Tamanho: {len(conteudo)} bytes<br>"
     try:
@@ -259,10 +259,22 @@ def diagnostico():
         os.remove(caminho)
         resultado += f"Stats: {stats}<br>"
         resultado += f"Vendas processadas: {len(vendas)}<br>"
-        if vendas:
-            resultado += f"Primeira venda: {vendas[0]}<br>"
+        # Testa compressao
+        raw = json.dumps(vendas, separators=(',',':'))
+        compressed = base64.b64encode(zlib.compress(raw.encode())).decode()
+        resultado += f"JSON size: {len(raw)} bytes<br>"
+        resultado += f"Compressed size: {len(compressed)} bytes<br>"
+        resultado += f"Cabe em cookie (4096): {len(compressed) < 4000}<br>"
+        # Testa salvar na sessao
+        session["vd"] = compressed
+        session.modified = True
+        resultado += f"Sessao salva: OK<br>"
+        resultado += f"Sessao vd len: {len(session.get('vd',''))}<br>"
+        # Testa recuperar
+        recovered = json.loads(zlib.decompress(base64.b64decode(session["vd"])))
+        resultado += f"Sessao recuperada: {len(recovered)} vendas<br>"
     except Exception as e:
-        resultado += f"Erro em processar_excel: {e}<br>"
+        resultado += f"Erro: {e}<br>"
     return resultado
 
 
