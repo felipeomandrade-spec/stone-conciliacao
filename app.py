@@ -235,10 +235,6 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated
 
-def get_vendas():
-    chave = session.get("vendas_chave")
-    if not chave: return []
-    return carregar_dados(chave)
 
 @app.route("/diagnostico", methods=["GET", "POST"])
 def diagnostico():
@@ -310,8 +306,7 @@ def upload():
     arquivo = request.files.get("arquivo")
     if not arquivo or not arquivo.filename.endswith(".xlsx"):
         flash("Envie um arquivo .xlsx valido.", "erro")
-        resp = redirect("/")
-        return resp
+        return redirect("/")
     caminho = f"/tmp/stone_{uuid.uuid4().hex}.xlsx"
     arquivo.save(caminho)
     try:
@@ -331,11 +326,10 @@ def upload():
     salvar_vendas_sessao(vendas)
     flash(f"{stats['ok']} transacoes carregadas.", "ok")
     from flask import make_response
-    resp = make_response(render_template("index.html",
-        conectado=bool(session.get("ca_access")),
-        ca_configurado=bool(CA_CLIENT_ID),
-        vendas=vendas, resultado=None,
-        ok_msg=f"{stats['ok']} transacoes carregadas com sucesso."))
+    resp = make_response(f"""<!DOCTYPE html><html><head>
+    <meta charset="UTF-8">
+    <script>window.location.replace('/');</script>
+    </head><body>Carregando...</body></html>""")
     return resp
 
 @app.route("/limpar")
