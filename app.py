@@ -240,7 +240,33 @@ def get_vendas():
     if not chave: return []
     return carregar_dados(chave)
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/diagnostico", methods=["GET", "POST"])
+def diagnostico():
+    if request.method == "GET":
+        return '''<form method="POST" enctype="multipart/form-data">
+        <input type="file" name="arquivo"><button type="submit">Testar</button></form>'''
+    arquivo = request.files.get("arquivo")
+    if not arquivo:
+        return "Nenhum arquivo recebido"
+    import io
+    conteudo = arquivo.read()
+    resultado = f"Nome: {arquivo.filename}<br>Tamanho: {len(conteudo)} bytes<br>"
+    try:
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(conteudo), read_only=True)
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        wb.close()
+        resultado += f"Linhas: {len(rows)}<br>"
+        resultado += f"Header: {rows[0]}<br>"
+        if len(rows) > 1:
+            resultado += f"Linha 2: {rows[1]}<br>"
+            resultado += f"Status linha 2: {rows[1][15]}<br>"
+    except Exception as e:
+        resultado += f"Erro: {e}<br>"
+    return resultado
+
+
 def login():
     erro = None
     if request.method == "POST":
