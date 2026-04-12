@@ -302,6 +302,7 @@ def teste_upload():
         except: pass
 
 
+@app.route("/login", methods=["GET", "POST"])
 def login():
     erro = None
     if request.method == "POST":
