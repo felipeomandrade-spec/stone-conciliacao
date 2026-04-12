@@ -272,27 +272,43 @@ def index():
 def upload():
     arquivo = request.files.get("arquivo")
     if not arquivo or not arquivo.filename.endswith(".xlsx"):
-        flash("Envie um arquivo .xlsx valido.", "erro")
-        return redirect(url_for("index"))
+        vendas = get_vendas()
+        return render_template("index.html",
+            conectado=bool(session.get("ca_access")),
+            ca_configurado=bool(CA_CLIENT_ID),
+            vendas=vendas, resultado=None,
+            erro_msg="Envie um arquivo .xlsx valido.")
     caminho = f"/tmp/stone_{uuid.uuid4().hex}.xlsx"
     arquivo.save(caminho)
     try:
         vendas, stats = processar_excel(caminho)
     except Exception as e:
-        flash(f"Erro ao processar: {str(e)}", "erro")
-        return redirect(url_for("index"))
+        return render_template("index.html",
+            conectado=bool(session.get("ca_access")),
+            ca_configurado=bool(CA_CLIENT_ID),
+            vendas=[], resultado=None,
+            erro_msg=f"Erro ao processar: {str(e)}")
     finally:
         try: os.remove(caminho)
         except: pass
     if "erro" in stats:
-        flash(stats["erro"], "erro")
-        return redirect(url_for("index"))
+        return render_template("index.html",
+            conectado=bool(session.get("ca_access")),
+            ca_configurado=bool(CA_CLIENT_ID),
+            vendas=[], resultado=None,
+            erro_msg=stats["erro"])
     if stats["ok"] == 0:
-        flash(f"Nenhuma transacao encontrada. Puladas:{stats.get('skip',0)} Erros:{stats.get('erro',0)}", "erro")
-        return redirect(url_for("index"))
+        return render_template("index.html",
+            conectado=bool(session.get("ca_access")),
+            ca_configurado=bool(CA_CLIENT_ID),
+            vendas=[], resultado=None,
+            erro_msg=f"Nenhuma transacao encontrada. Puladas:{stats.get('skip',0)} Erros:{stats.get('erro',0)}")
     salvar_vendas_sessao(vendas)
-    flash(f"{stats['ok']} transacoes carregadas com sucesso.", "ok")
-    return redirect(url_for("index"))
+    return render_template("index.html",
+        conectado=bool(session.get("ca_access")),
+        ca_configurado=bool(CA_CLIENT_ID),
+        vendas=vendas, resultado=None,
+        ok_msg=f"{stats['ok']} transacoes carregadas com sucesso.")
 
 @app.route("/limpar")
 @login_required
