@@ -3,36 +3,47 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stone → Conta Azul | Login</title>
+<title>Login — Conciliação Stone</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <style>
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, sans-serif; background: #f5f5f0; min-height: 100vh;
-         display: flex; align-items: center; justify-content: center; }
-  .card { background: #fff; border: 1px solid #e2e2de; border-radius: 12px;
-          padding: 2.5rem 2rem; width: 100%; max-width: 380px; }
-  h1 { font-size: 18px; font-weight: 600; color: #111; margin-bottom: 6px; }
-  p  { font-size: 13px; color: #888; margin-bottom: 1.5rem; }
-  label { font-size: 13px; color: #555; display: block; margin-bottom: 4px; }
-  input[type=password] { width: 100%; padding: 9px 12px; border: 1px solid #ddd;
-    border-radius: 8px; font-size: 14px; margin-bottom: 1rem; outline: none; }
-  input[type=password]:focus { border-color: #888; }
-  button { width: 100%; padding: 10px; background: #111; color: #fff;
-           border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
-  button:hover { background: #333; }
-  .erro { background: #fff0f0; border: 1px solid #fcc; color: #c33;
-          border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 1rem; }
+  body { background: #f0f2f5; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .login-card { background: #fff; border-radius: 16px; box-shadow: 0 4px 32px rgba(0,0,0,0.12); padding: 2.5rem; width: 100%; max-width: 380px; }
+  .btn-stone { background: #00C851; color: #000; font-weight: 700; border: none; padding: .75rem; }
+  .btn-stone:hover { background: #00a847; color: #000; }
+  .form-control { border-radius: 8px; padding: .65rem 1rem; }
+  h4 { color: #1a1a2e; }
+  .text-stone { color: #00C851; }
 </style>
 </head>
 <body>
-<div class="card">
-  <h1>Stone → Conta Azul</h1>
-  <p>Conciliação automática de cartões e PIX</p>
-  {% if erro %}<div class="erro">{{ erro }}</div>{% endif %}
+<div class="login-card">
+  <div class="text-center mb-4">
+    <i class="bi bi-arrow-left-right display-5 text-stone"></i>
+    <h4 class="mt-2 fw-bold">Stone → Conta Azul</h4>
+    <p class="text-muted small">Conciliação automática de cartões e PIX</p>
+  </div>
+
+  {% if erro %}
+  <div class="alert alert-danger py-2 small">{{ erro }}</div>
+  {% endif %}
+
   <form method="POST">
-    <label>Senha de acesso</label>
-    <input type="password" name="senha" placeholder="••••••••" autofocus required>
-    <button type="submit">Entrar</button>
+    <div class="mb-3">
+      <label class="form-label fw-semibold small text-secondary">Usuário</label>
+      <input type="text" name="usuario" class="form-control"
+             placeholder="admin" autofocus autocomplete="username" required>
+    </div>
+    <div class="mb-4">
+      <label class="form-label fw-semibold small text-secondary">Senha de acesso</label>
+      <input type="password" name="senha" class="form-control"
+             autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="btn btn-stone w-100 rounded-3">
+      <i class="bi bi-box-arrow-in-right me-2"></i>Entrar
+    </button>
   </form>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>
