@@ -2,12 +2,7 @@
 Conciliação Stone ↔ Conta Azul — Mix Shop Limpeza Bem Estar
 CNPJ 51.103.649/0001-79 | Stone conta 19688616-2
 
-Fluxo:
-  1. Upload do relatório Stone (xlsx/csv)
-  2. OAuth2 Conta Azul (authorization_code)
-  3. Busca parcelas EM_ABERTO/ATRASADO no CA por período
-  4. Cruza por NSU (preferencial) ou valor bruto + data
-  5. PATCH em cada parcela: taxa, valor_liquido, metodo_pagamento
+Versão com templates embutidos (render_template_string) para deploy confiável.
 """
 
 import base64
@@ -23,8 +18,8 @@ from functools import wraps
 
 import pandas as pd
 import requests
-from flask import (Flask, flash, jsonify, redirect, render_template,
-                   request, send_file, session, url_for)
+from flask import (Flask, flash, get_flashed_messages, jsonify, redirect,
+                   render_template_string, request, send_file, session, url_for)
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -40,9 +35,7 @@ log = logging.getLogger(__name__)
 CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID",     "76ign1707cn1v2qb6lgutfk7m9")
 CA_CLIENT_SECRET = os.environ.get("CA_CLIENT_SECRET", "cvu7ahkg3mukmmndaimg21enede6sn6sgq51e2l11mte2hbp56l")
 CA_REDIRECT_URI  = os.environ.get("CA_REDIRECT_URI",  "https://stone-conciliacao.onrender.com/callback")
-CA_SCOPE         = "openid+profile+aws.cognito.signin.user.admin"
 
-CA_AUTH_URL  = "https://login.contaazul.com/#/oauth/authorize"
 CA_TOKEN_URL = "https://api-v2.contaazul.com/oauth/token"
 CA_API_BASE  = "https://api-v2.contaazul.com"
 
@@ -161,11 +154,10 @@ def ler_stone(caminho: str) -> pd.DataFrame:
         bruto   = parse_br(g("bruto",    0))
         liquido = parse_br(g("liquido",  0))
         mdr     = parse_br(g("mdr",      0))
-        unif    = parse_br(g("unificado",0))
+        unif    = parse_br(g("unificado", 0))
         taxa    = mdr + unif if (mdr + unif) > 0 else round(bruto - liquido, 2)
         dr      = data_recebimento(dv, tipo)
 
-        # Mapear para metodo_pagamento do CA
         if tipo == "PIX":
             metodo_ca = "PIX_PAGAMENTO_INSTANTANEO"
         elif tipo == "Débito":
@@ -201,7 +193,6 @@ def _ca_bearer() -> dict:
 
 
 def _refresh_token_se_necessario():
-    """Renova o access_token usando o refresh_token se disponível."""
     refresh = session.get("ca_refresh_token")
     if not refresh:
         return False
@@ -247,15 +238,9 @@ def ca_patch(path: str, payload: dict):
 
 
 def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
-    """
-    Busca todas as parcelas de contas a receber EM_ABERTO e ATRASADO
-    no período de vencimento dado. Pagina automaticamente.
-    """
     parcelas = []
     pagina   = 1
     tamanho  = 200
-
-    # Estende o intervalo de vencimento para pegar recebimentos futuros (cartão D+5)
     data_ate_ext = data_ate + timedelta(days=7)
 
     while True:
@@ -263,7 +248,7 @@ def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
             "pagina":             pagina,
             "tamanho_pagina":     tamanho,
             "data_vencimento_de": str(data_de),
-            "data_vencimento_ate":str(data_ate_ext),
+            "data_vencimento_ate": str(data_ate_ext),
             "status":             ["EM_ABERTO", "ATRASADO"],
         }
         try:
@@ -279,7 +264,6 @@ def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
         if not items:
             break
         parcelas.extend(items)
-        # Verifica paginação
         total_paginas = data.get("total_paginas") or data.get("totalPages")
         if total_paginas and pagina >= total_paginas:
             break
@@ -291,10 +275,6 @@ def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
 
 
 def atualizar_parcela_ca(parcela_id: str, versao: int, payload_extra: dict) -> dict:
-    """
-    PATCH na parcela: atualiza composicao_valor (taxa, valor_liquido, valor_bruto)
-    e metodo_pagamento. Retorna {"ok": bool, "status": int, "body": str}.
-    """
     payload = {"versao": versao, **payload_extra}
     try:
         r = ca_patch(
@@ -316,7 +296,7 @@ def _valor_bruto_parcela(p: dict) -> float:
     return round(float(comp.get("valor_bruto") or p.get("valor_total_liquido") or 0), 2)
 
 
-def _vencimento_parcela(p: dict) -> date | None:
+def _vencimento_parcela(p: dict):
     raw = p.get("data_vencimento") or p.get("data_pagamento_previsto")
     if not raw:
         return None
@@ -327,29 +307,22 @@ def _vencimento_parcela(p: dict) -> date | None:
 
 
 def cruzar(vendas_df: pd.DataFrame, parcelas_ca: list) -> list:
-    """
-    1ª tentativa: cruzar por NSU (Stone ↔ CA)
-    2ª tentativa: cruzar por valor bruto + data de vencimento ≈ data_recebimento
-    Cada parcela CA é usada no máximo uma vez.
-    """
-    # Índice por NSU
-    ca_por_nsu: dict[str, list] = {}
+    ca_por_nsu: dict = {}
     for p in parcelas_ca:
         nsu = _nsu_parcela(p)
         if nsu:
             ca_por_nsu.setdefault(nsu, []).append(p)
 
-    # Índice por (valor_bruto, data_vencimento)
-    ca_por_valor: dict[tuple, list] = {}
+    ca_por_valor: dict = {}
     for p in parcelas_ca:
         v = _valor_bruto_parcela(p)
         d = _vencimento_parcela(p)
         if v:
             ca_por_valor.setdefault((v, d), []).append(p)
 
-    usados: set[str] = set()
+    usados: set = set()
 
-    def pegar(pool: list) -> dict | None:
+    def pegar(pool: list):
         for p in pool:
             pid = p.get("id", "")
             if pid not in usados:
@@ -368,17 +341,14 @@ def cruzar(vendas_df: pd.DataFrame, parcelas_ca: list) -> list:
         match = None
         metodo_match = "NSU"
 
-        # 1) NSU
         if nsu and nsu in ca_por_nsu:
             match = pegar(ca_por_nsu[nsu])
 
-        # 2) Valor + data
         if match is None:
             match = pegar(ca_por_valor.get((bruto, dr), []))
             if match:
                 metodo_match = "VALOR+DATA"
 
-        # 3) Valor sem data (fallback)
         if match is None:
             for d_offset in range(-2, 6):
                 d_try = dr + timedelta(days=d_offset)
@@ -440,7 +410,7 @@ def exportar_xlsx_conciliacao(resultados: list) -> io.BytesIO:
     ws.row_dimensions[1].height = 28
 
     for ri, r in enumerate(resultados, 2):
-        ok  = r["status"]     == "CONCILIADO"
+        ok  = r["status"] == "CONCILIADO"
         atl = r.get("atualizado", False)
         cor = ("C6EFCE" if (ok and atl) else
                "DDEBF7" if ok else
@@ -466,7 +436,6 @@ def exportar_xlsx_conciliacao(resultados: list) -> io.BytesIO:
     for ci, w in enumerate([13,13,10,14,13,13,13,16,14,36,13,16,10,20], 1):
         ws.column_dimensions[get_column_letter(ci)].width = w
 
-    # Resumo
     ws2 = wb.create_sheet("Resumo")
     hf2 = Font(bold=True, color="FFFFFF")
     hf2fill = PatternFill("solid", fgColor="1F4E79")
@@ -502,9 +471,7 @@ def exportar_xlsx_conciliacao(resultados: list) -> io.BytesIO:
     return out
 
 
-# ─── Planilha Stone 3 abas (formato legado) ───────────────────────────────────
 def gerar_planilha_stone(df: pd.DataFrame) -> io.BytesIO:
-    """Gera planilha com Detalhe, Por Recebimento e Resumo."""
     wb  = Workbook()
     brd = _borda()
     hf  = Font(bold=True, color="FFFFFF", size=11)
@@ -518,7 +485,6 @@ def gerar_planilha_stone(df: pd.DataFrame) -> io.BytesIO:
             c.border = brd
         ws.row_dimensions[1].height = 30
 
-    # ── Detalhe ───────────────────────────────────────────────────────────────
     ws1 = wb.active; ws1.title = "Detalhe"; ws1.freeze_panes = "A2"
     hdr(ws1, ["Data Venda","Data Recebimento","Tipo","Bandeira / Produto",
                "Valor Bruto","Taxa Stone","Valor Líquido"])
@@ -537,7 +503,6 @@ def gerar_planilha_stone(df: pd.DataFrame) -> io.BytesIO:
     for ci, w in enumerate([13,16,10,22,14,13,14], 1):
         ws1.column_dimensions[get_column_letter(ci)].width = w
 
-    # ── Por Recebimento ───────────────────────────────────────────────────────
     ws2 = wb.create_sheet("Por Recebimento"); ws2.freeze_panes = "A2"
     hdr(ws2, ["Data Recebimento","Tipo","Qtde","Valor Bruto",
                "Taxa Stone","Valor Líquido","OFX Valor Líquido"])
@@ -554,7 +519,6 @@ def gerar_planilha_stone(df: pd.DataFrame) -> io.BytesIO:
                     c.alignment = Alignment(horizontal="center" if ci<=3 else "right", vertical="center")
                     if ci in (4,5,6): c.number_format = 'R$ #,##0.00'
                 ri += 1
-            # Subtotal cartão
             sb, st, sl = cartao["bruto"].sum(), cartao["taxa"].sum(), cartao["liquido"].sum()
             for ci, v in enumerate([dr,"SUBTOTAL CARTÃO",len(cartao),sb,st,sl,round(sl,2)], 1):
                 c = ws2.cell(ri, ci, v)
@@ -575,7 +539,6 @@ def gerar_planilha_stone(df: pd.DataFrame) -> io.BytesIO:
     for ci, w in enumerate([16,18,8,14,13,14,16], 1):
         ws2.column_dimensions[get_column_letter(ci)].width = w
 
-    # ── Resumo ────────────────────────────────────────────────────────────────
     ws3 = wb.create_sheet("Resumo")
     hdr(ws3, ["Tipo","Qtde Vendas","Valor Bruto","Total Taxa","Valor Líquido","% Taxa Média"])
     ri3 = 2
@@ -610,6 +573,574 @@ def gerar_planilha_stone(df: pd.DataFrame) -> io.BytesIO:
     return out
 
 
+# ─── Templates embutidos ──────────────────────────────────────────────────────
+TMPL_BASE = r"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Conciliação Stone{% endblock %}</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root {
+    --stone-green: #00C851;
+    --ca-blue:     #1F4E79;
+    --bg-dark:     #0f172a;
+    --bg-card:     #1e293b;
+    --text-muted:  #94a3b8;
+  }
+  body {
+    background: var(--bg-dark);
+    color: #e2e8f0;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .navbar {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
+    border-bottom: 1px solid #334155;
+  }
+  .navbar-brand {
+    font-weight: 700;
+    font-size: 1.2rem;
+    color: var(--stone-green) !important;
+  }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid #334155;
+    border-radius: 12px;
+  }
+  .card-header {
+    background: rgba(31,78,121,0.4);
+    border-bottom: 1px solid #334155;
+    font-weight: 600;
+  }
+  .btn-stone {
+    background: var(--stone-green);
+    color: #000;
+    font-weight: 600;
+    border: none;
+  }
+  .btn-stone:hover { background: #00a847; color: #000; }
+  .badge-conectado { background: #166534; color: #bbf7d0; }
+  .badge-desconectado { background: #7f1d1d; color: #fecaca; }
+  .stat-card {
+    background: rgba(30,41,59,0.8);
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 1rem 1.5rem;
+    text-align: center;
+  }
+  .stat-num {
+    font-size: 1.8rem;
+    font-weight: 700;
+    color: var(--stone-green);
+  }
+  .stat-label {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .table-dark { --bs-table-bg: transparent; }
+  .table td, .table th { border-color: #334155; }
+  .status-ok  { background: rgba(0,200,81,0.12) !important; }
+  .status-atl { background: rgba(0,200,81,0.28) !important; }
+  .status-err { background: rgba(239,68,68,0.15) !important; }
+  .alert { border-radius: 10px; }
+  .upload-area {
+    border: 2px dashed #334155;
+    border-radius: 12px;
+    padding: 2.5rem;
+    text-align: center;
+    cursor: pointer;
+    transition: 0.2s;
+  }
+  .upload-area:hover, .upload-area.drag { border-color: var(--stone-green); background: rgba(0,200,81,0.05); }
+  .spinner-stone { color: var(--stone-green); width: 3rem; height: 3rem; }
+  footer { border-top: 1px solid #334155; color: var(--text-muted); font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<nav class="navbar navbar-expand-lg navbar-dark px-4 py-3">
+  <a class="navbar-brand" href="{{ url_for('index') }}">
+    <i class="bi bi-arrow-left-right me-2"></i>Conciliação Stone
+  </a>
+  <div class="ms-auto d-flex align-items-center gap-3">
+    {% if request.endpoint not in ('pagina_login',) %}
+    <a href="{{ url_for('ajustes') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-gear me-1"></i>Ajustes
+    </a>
+    <span class="text-muted small">{{ usuario }}</span>
+    <a href="{{ url_for('logout') }}" class="btn btn-sm btn-outline-danger">
+      <i class="bi bi-box-arrow-right me-1"></i>Sair
+    </a>
+    {% endif %}
+  </div>
+</nav>
+
+<div class="container py-4">
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in msgs %}
+    <div class="alert alert-{{ 'success' if cat == 'success' else 'danger' if cat == 'danger' else 'info' }} alert-dismissible fade show">
+      {{ msg }}
+      <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    {% endfor %}
+  {% endwith %}
+
+  {% block content %}{% endblock %}
+</div>
+
+<footer class="text-center py-3 mt-4">
+  Mix Shop Limpeza Bem Estar — CNPJ 51.103.649/0001-79 &nbsp;|&nbsp; Conciliação Stone ↔ Conta Azul
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>"""
+
+TMPL_LOGIN = r"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Login — Conciliação Stone</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .login-card { background: #fff; border-radius: 16px; box-shadow: 0 4px 32px rgba(0,0,0,0.12); padding: 2.5rem; width: 100%; max-width: 380px; }
+  .btn-stone { background: #00C851; color: #000; font-weight: 700; border: none; padding: .75rem; }
+  .btn-stone:hover { background: #00a847; color: #000; }
+  .form-control { border-radius: 8px; padding: .65rem 1rem; }
+  h4 { color: #1a1a2e; }
+  .text-stone { color: #00C851; }
+</style>
+</head>
+<body>
+<div class="login-card">
+  <div class="text-center mb-4">
+    <i class="bi bi-arrow-left-right display-5 text-stone"></i>
+    <h4 class="mt-2 fw-bold">Stone → Conta Azul</h4>
+    <p class="text-muted small">Conciliação automática de cartões e PIX</p>
+  </div>
+  {% if erro %}
+  <div class="alert alert-danger py-2 small">{{ erro }}</div>
+  {% endif %}
+  <form method="POST">
+    <div class="mb-3">
+      <label class="form-label fw-semibold small text-secondary">Usuário</label>
+      <input type="text" name="usuario" class="form-control"
+             placeholder="admin" autofocus autocomplete="username">
+    </div>
+    <div class="mb-4">
+      <label class="form-label fw-semibold small text-secondary">Senha de acesso</label>
+      <input type="password" name="senha" class="form-control"
+             autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="btn btn-stone w-100 rounded-3">
+      <i class="bi bi-box-arrow-in-right me-2"></i>Entrar
+    </button>
+  </form>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>"""
+
+TMPL_INDEX = TMPL_BASE.replace(
+    "{% block content %}{% endblock %}",
+    """{% block content %}
+<!-- Status bar -->
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <div class="card h-100">
+      <div class="card-body d-flex align-items-center gap-3">
+        <i class="bi bi-credit-card-2-front display-6 text-success"></i>
+        <div>
+          <div class="fw-bold">Stone</div>
+          <span class="badge bg-success">Pronto para importar</span>
+          <div class="text-muted small mt-1">Mix Shop — Conta 19688616-2</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="card h-100">
+      <div class="card-body d-flex align-items-center gap-3">
+        <i class="bi bi-cloud display-6 {{ 'text-success' if ca_conectado else 'text-danger' }}"></i>
+        <div>
+          <div class="fw-bold">Conta Azul</div>
+          {% if ca_conectado %}
+            <span class="badge badge-conectado">Conectado</span>
+            <a href="{{ url_for('desconectar_ca') }}" class="btn btn-sm btn-outline-danger ms-2 py-0">Desconectar</a>
+            <div class="text-muted small mt-1">API v2 — tokens ativos</div>
+          {% else %}
+            <span class="badge badge-desconectado">Não conectado</span>
+            <a href="{{ url_for('conectar_ca') }}" class="btn btn-sm btn-outline-success ms-2 py-0">
+              <i class="bi bi-box-arrow-in-right me-1"></i>Conectar agora
+            </a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-7">
+    <div class="card h-100" style="border-color: {{ '#00C851' if ca_conectado else '#475569' }};">
+      <div class="card-header" style="background: {{ 'rgba(0,200,81,0.1)' if ca_conectado else 'rgba(71,85,105,0.3)' }};">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-lightning-charge-fill {{ 'text-success' if ca_conectado else 'text-muted' }}"></i>
+          <span class="fw-bold">Conciliação Automática no Conta Azul</span>
+          {% if ca_conectado %}
+            <span class="badge bg-success ms-auto">Disponível</span>
+          {% else %}
+            <span class="badge bg-secondary ms-auto">Requer conexão CA</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">
+          Cruza cada venda do relatório Stone com a conta a receber correspondente no Conta Azul
+          e <strong>atualiza automaticamente</strong> a taxa e o valor líquido via API.
+        </p>
+        <div class="upload-area" id="uploadAreaConc" onclick="document.getElementById('arquivoConc').click()">
+          <i class="bi bi-file-earmark-spreadsheet display-5 text-success mb-2"></i>
+          <p class="mb-1 fw-semibold">Arraste o relatório Stone aqui</p>
+          <p class="text-muted small">Excel (.xlsx) ou CSV exportado da Stone</p>
+          <input type="file" id="arquivoConc" accept=".xlsx,.xls,.csv" style="display:none">
+        </div>
+        <div id="nomeConc" class="mt-2 text-muted small" style="display:none"></div>
+        <div class="d-flex gap-2 mt-3">
+          <button class="btn btn-stone px-4" id="btnProcessar" disabled>
+            <i class="bi bi-search me-1"></i>Buscar e Cruzar
+          </button>
+          {% if not ca_conectado %}
+          <a href="{{ url_for('conectar_ca') }}" class="btn btn-outline-success">
+            <i class="bi bi-plug me-1"></i>Conectar CA primeiro
+          </a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-header">
+        <i class="bi bi-file-earmark-excel me-2 text-success"></i>
+        <span class="fw-bold">Gerar Planilha com Taxas</span>
+      </div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">
+          Gera planilha formatada (3 abas: Detalhe, Por Recebimento, Resumo) sem precisar conectar o CA.
+        </p>
+        <form action="{{ url_for('gerar_planilha') }}" method="POST" enctype="multipart/form-data">
+          <div class="upload-area mb-3" onclick="document.getElementById('arquivoPlilha').click()" style="padding:1.5rem">
+            <i class="bi bi-table text-success mb-1 fs-3"></i>
+            <p class="mb-0 small fw-semibold">Selecionar arquivo Stone</p>
+            <input type="file" id="arquivoPlilha" name="arquivo" accept=".xlsx,.xls,.csv"
+                   style="display:none" onchange="this.form.querySelector('button').disabled=false; this.form.querySelector('span').textContent=this.files[0].name">
+          </div>
+          <span class="text-muted small d-block mb-2" style="min-height:1.2em"></span>
+          <button type="submit" class="btn btn-outline-success w-100" disabled>
+            <i class="bi bi-download me-1"></i>Baixar Planilha
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="loading" style="display:none" class="text-center py-4">
+  <div class="spinner-border spinner-stone" role="status"></div>
+  <p class="mt-3 text-muted">Lendo relatório Stone e buscando parcelas no Conta Azul…</p>
+</div>
+
+<div id="resultado" style="display:none">
+  <div class="row g-3 mb-3" id="stats"></div>
+  <div class="card mb-3">
+    <div class="card-body d-flex flex-wrap gap-2 align-items-center">
+      <span class="text-muted small me-auto" id="infoResultado"></span>
+      {% if ca_conectado %}
+      <button class="btn btn-success px-4" id="btnAtualizarTudo">
+        <i class="bi bi-cloud-upload-fill me-2"></i>Atualizar TUDO no CA
+      </button>
+      <button class="btn btn-outline-warning" id="btnAtualizarSel">
+        <i class="bi bi-cloud-upload me-1"></i>Atualizar Selecionados
+      </button>
+      {% endif %}
+      <a href="{{ url_for('exportar') }}" class="btn btn-outline-secondary" id="btnExportar">
+        <i class="bi bi-download me-1"></i>Exportar xlsx
+      </a>
+      <input type="text" id="filtro" class="form-control form-control-sm bg-dark text-light border-secondary"
+             placeholder="Filtrar…" style="width:160px">
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-body p-0" style="overflow-x:auto; max-height:520px; overflow-y:auto;">
+      <table class="table table-dark table-sm mb-0" id="tabela">
+        <thead style="position:sticky;top:0;background:#1e293b;z-index:1;">
+          <tr>
+            <th><input type="checkbox" id="selAll"></th>
+            <th>Data Venda</th><th>Recebimento</th><th>Tipo</th><th>Bandeira</th>
+            <th class="text-end">Bruto</th><th class="text-end">Taxa</th><th class="text-end">Líquido</th>
+            <th>NSU Stone</th><th>Match</th><th>CA Vencimento</th><th>Status</th><th>CA atualizado</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+  {% if not ca_conectado %}
+  <div class="alert alert-info mt-3">
+    <i class="bi bi-info-circle me-2"></i>
+    Para aplicar as correções no Conta Azul,
+    <a href="{{ url_for('conectar_ca') }}" class="alert-link">conecte sua conta</a> e processe o arquivo novamente.
+  </div>
+  {% endif %}
+</div>
+
+<script>
+const area = document.getElementById('uploadAreaConc');
+const inp  = document.getElementById('arquivoConc');
+const btn  = document.getElementById('btnProcessar');
+const nomEl= document.getElementById('nomeConc');
+let dadosGlobais = null;
+
+['dragover','dragenter'].forEach(e => area.addEventListener(e, ev => { ev.preventDefault(); area.classList.add('drag'); }));
+['dragleave','drop'].forEach(e => area.addEventListener(e, () => area.classList.remove('drag')));
+area.addEventListener('drop', ev => {
+  ev.preventDefault();
+  if (ev.dataTransfer.files[0]) { inp.files = ev.dataTransfer.files; selecionou(ev.dataTransfer.files[0]); }
+});
+inp.addEventListener('change', () => inp.files[0] && selecionou(inp.files[0]));
+
+function selecionou(f) {
+  nomEl.textContent = '📄 ' + f.name + ' — ' + (f.size/1024).toFixed(1) + ' KB';
+  nomEl.style.display = 'block';
+  btn.disabled = false;
+}
+
+btn.addEventListener('click', async () => {
+  if (!inp.files[0]) return;
+  const fd = new FormData();
+  fd.append('arquivo', inp.files[0]);
+  document.getElementById('loading').style.display = 'block';
+  document.getElementById('resultado').style.display = 'none';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/processar', {method:'POST', body:fd});
+    const d = await r.json();
+    if (d.erro) { alert('Erro: ' + d.erro); return; }
+    dadosGlobais = d;
+    renderizar(d);
+  } catch(e) {
+    alert('Erro de comunicação: ' + e);
+  } finally {
+    document.getElementById('loading').style.display = 'none';
+    btn.disabled = false;
+  }
+});
+
+function fmt(v) {
+  return 'R$ ' + Number(v).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+function renderizar(d) {
+  const pct = d.total ? Math.round(d.conciliados/d.total*100) : 0;
+  document.getElementById('infoResultado').textContent =
+    d.total + ' vendas processadas — ' + (d.parcelas_ca_total||0) + ' parcelas encontradas no CA';
+  document.getElementById('stats').innerHTML =
+    '<div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num">' + d.total + '</div><div class="stat-label">Vendas</div></div></div>' +
+    '<div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-success">' + d.conciliados + '</div><div class="stat-label">Conciliadas (' + pct + '%)</div></div></div>' +
+    '<div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-danger">' + d.nao_encontrados + '</div><div class="stat-label">Não encontradas</div></div></div>' +
+    '<div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num">' + fmt(d.total_bruto) + '</div><div class="stat-label">Total Bruto</div></div></div>' +
+    '<div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-warning">' + fmt(d.total_taxa) + '</div><div class="stat-label">Total Taxas</div></div></div>' +
+    '<div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-success">' + fmt(d.total_liquido) + '</div><div class="stat-label">Total Líquido</div></div></div>';
+
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '';
+  d.resultados.forEach(r => {
+    const ok  = r.status === 'CONCILIADO';
+    const atl = r.atualizado;
+    const tr  = document.createElement('tr');
+    tr.className = ok ? (atl ? 'status-atl' : 'status-ok') : 'status-err';
+    const tipoCor = r.tipo === 'PIX' ? 'info' : r.tipo === 'Crédito' ? 'primary' : 'secondary';
+    tr.innerHTML =
+      '<td><input type="checkbox" class="sel-row" value="' + r.ca_id + '" ' + (!ok?'disabled':'') + '></td>' +
+      '<td>' + r.data_venda + '</td>' +
+      '<td>' + r.data_recebimento + '</td>' +
+      '<td><span class="badge bg-' + tipoCor + '">' + r.tipo + '</span></td>' +
+      '<td class="text-muted small">' + r.bandeira + '</td>' +
+      '<td class="text-end">' + fmt(r.bruto) + '</td>' +
+      '<td class="text-end text-warning">' + fmt(r.taxa) + '</td>' +
+      '<td class="text-end text-success">' + fmt(r.liquido) + '</td>' +
+      '<td class="small text-muted">' + (r.nsu_stone||'—') + '</td>' +
+      '<td><span class="badge bg-secondary" style="font-size:.7rem">' + r.metodo_match + '</span></td>' +
+      '<td class="small">' + (r.ca_vencimento||'—') + '</td>' +
+      '<td><span class="badge ' + (ok?'bg-success':'bg-danger') + '">' + r.status + '</span></td>' +
+      '<td class="text-center">' + (atl ? '<i class="bi bi-check-circle-fill text-success"></i>' : (ok ? '<i class="bi bi-clock text-warning"></i>' : '—')) + '</td>';
+    tbody.appendChild(tr);
+  });
+  document.getElementById('resultado').style.display = 'block';
+  window.scrollTo({top: document.getElementById('resultado').offsetTop - 80, behavior:'smooth'});
+}
+
+document.getElementById('filtro').addEventListener('input', function() {
+  const q = this.value.toLowerCase();
+  document.querySelectorAll('#tbody tr').forEach(tr => {
+    tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+});
+
+document.getElementById('selAll').addEventListener('change', function() {
+  document.querySelectorAll('.sel-row:not(:disabled)').forEach(cb => cb.checked = this.checked);
+});
+
+const btnTudo = document.getElementById('btnAtualizarTudo');
+if (btnTudo) btnTudo.addEventListener('click', () => executarAtualizacao([]));
+
+const btnSel = document.getElementById('btnAtualizarSel');
+if (btnSel) {
+  btnSel.addEventListener('click', () => {
+    const ids = [...document.querySelectorAll('.sel-row:checked')].map(cb => cb.value);
+    if (!ids.length) { alert('Selecione ao menos uma linha conciliada.'); return; }
+    executarAtualizacao(ids);
+  });
+}
+
+async function executarAtualizacao(ids) {
+  const label = ids.length ? ids.length + ' parcela(s) selecionada(s)' : 'TODAS as parcelas conciliadas';
+  if (!confirm('Atualizar ' + label + ' no Conta Azul com taxa e valor líquido da Stone?\n\nEssa ação não pode ser desfeita.')) return;
+  if (btnTudo) btnTudo.disabled = true;
+  if (btnSel)  btnSel.disabled  = true;
+  try {
+    const r   = await fetch('/atualizar-ca', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ids})
+    });
+    const res = await r.json();
+    if (res.erro) { alert('Erro: ' + res.erro); return; }
+    let msg = '✅ ' + res.atualizados + ' parcela(s) atualizada(s) no Conta Azul.';
+    if (res.erros.length) msg += '\n\n⚠️ ' + res.erros.length + ' erro(s) — verifique o log.';
+    alert(msg);
+    location.reload();
+  } catch(e) {
+    alert('Erro de comunicação: ' + e);
+  } finally {
+    if (btnTudo) btnTudo.disabled = false;
+    if (btnSel)  btnSel.disabled  = false;
+  }
+}
+</script>
+{% endblock %}"""
+)
+
+TMPL_AJUSTES = TMPL_BASE.replace(
+    "{% block content %}{% endblock %}",
+    """{% block content %}
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-header">
+        <i class="bi bi-sliders me-2"></i>Configurações de Conciliação
+      </div>
+      <div class="card-body">
+        <form method="POST">
+          <h6 class="text-warning mb-3">
+            <i class="bi bi-building me-2"></i>Período da Filial na Conta Matriz
+          </h6>
+          <p class="text-muted small mb-3">
+            Durante este período, algumas vendas da filial foram recebidas na conta da matriz.
+            O sistema vai <strong>sinalizar</strong> essas transações para revisão manual.
+          </p>
+          <div class="row g-3 mb-4">
+            <div class="col-md-4">
+              <label class="form-label text-muted small">CNPJ da Filial</label>
+              <input type="text" name="filial_cnpj" class="form-control bg-dark text-light border-secondary"
+                     placeholder="XX.XXX.XXX/XXXX-XX"
+                     value="{{ config.get('filial_cnpj', '') }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label text-muted small">Data Início (filial na matriz)</label>
+              <input type="date" name="filial_data_inicio" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('filial_data_inicio', '') }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label text-muted small">Data Fim (filial separada)</label>
+              <input type="date" name="filial_data_fim" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('filial_data_fim', '') }}">
+            </div>
+          </div>
+          <hr class="border-secondary mb-4">
+          <h6 class="text-warning mb-3">
+            <i class="bi bi-person-badge me-2"></i>Período de Transição de Titularidade
+          </h6>
+          <p class="text-muted small mb-3">
+            Durante a transição contratual, algumas vendas podem não aparecer no extrato Stone.
+          </p>
+          <div class="row g-3 mb-4">
+            <div class="col-md-6">
+              <label class="form-label text-muted small">Data Início da Transição</label>
+              <input type="date" name="transicao_inicio" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('transicao_inicio', '') }}">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label text-muted small">Data Fim da Transição</label>
+              <input type="date" name="transicao_fim" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('transicao_fim', '') }}">
+            </div>
+          </div>
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-stone px-4">
+              <i class="bi bi-check-lg me-2"></i>Salvar Configurações
+            </button>
+            <a href="{{ url_for('index') }}" class="btn btn-outline-secondary px-4">
+              <i class="bi bi-arrow-left me-2"></i>Voltar
+            </a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card mb-3">
+      <div class="card-header"><i class="bi bi-info-circle me-2"></i>Como funciona</div>
+      <div class="card-body">
+        <ol class="text-muted small ps-3">
+          <li class="mb-2">Exporte o relatório de vendas na <strong>Stone</strong> (Excel ou CSV)</li>
+          <li class="mb-2">Importe o arquivo na tela inicial</li>
+          <li class="mb-2">O sistema cruza cada venda com as contas a receber do <strong>Conta Azul</strong></li>
+          <li class="mb-2">As taxas Stone (MDR + unificado) são calculadas automaticamente</li>
+          <li class="mb-2">Você revisa e clica em <strong>"Atualizar CA"</strong></li>
+          <li class="mb-0">Ou exporta a planilha para ajustes manuais</li>
+        </ol>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><i class="bi bi-exclamation-triangle me-2"></i>Casos especiais</div>
+      <div class="card-body">
+        <div class="text-muted small">
+          <p><strong class="text-warning">Filial na matriz:</strong> vendas da filial recebidas na conta matriz são marcadas em <span class="badge bg-warning text-dark">amarelo</span>.</p>
+          <p class="mb-0"><strong class="text-warning">Transição de titular:</strong> vendas do período transitório são marcadas para verificação manual.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}"""
+)
+
+
+# ─── Helpers de render ────────────────────────────────────────────────────────
+def render(template_str: str, **ctx):
+    return render_template_string(template_str, **ctx)
+
+
 # ─── Auth helpers ─────────────────────────────────────────────────────────────
 def requer_login(f):
     @wraps(f)
@@ -624,23 +1155,22 @@ def ca_conectado() -> bool:
     return bool(session.get("ca_access_token"))
 
 
-# ─── Rotas de autenticação do app ─────────────────────────────────────────────
+# ─── Rotas ────────────────────────────────────────────────────────────────────
 @app.route("/login", methods=["GET", "POST"])
 def pagina_login():
     if session.get("usuario"):
         return redirect(url_for("index"))
     erro = None
     if request.method == "POST":
-        u = request.form.get("usuario","").strip()
-        s = request.form.get("senha","").strip()
-        senha_ok = os.environ.get("APP_SENHA") or os.environ.get("APP_PASSWORD","mixshop2024")
-        usuario_ok = os.environ.get("APP_USUARIO","admin")
-        # Aceita login só com senha (campo usuario vazio = usa "admin")
+        u = request.form.get("usuario", "").strip()
+        s = request.form.get("senha", "").strip()
+        senha_ok   = os.environ.get("APP_SENHA") or os.environ.get("APP_PASSWORD", "mixshop2024")
+        usuario_ok = os.environ.get("APP_USUARIO", "admin")
         if (not u or u == usuario_ok) and s == senha_ok:
-            session["usuario"] = u
+            session["usuario"] = u or usuario_ok
             return redirect(url_for("index"))
         erro = "Usuário ou senha incorretos."
-    return render_template("login.html", erro=erro)
+    return render(TMPL_LOGIN, erro=erro)
 
 
 @app.route("/logout")
@@ -649,25 +1179,20 @@ def logout():
     return redirect(url_for("pagina_login"))
 
 
-# ─── Rotas principais ─────────────────────────────────────────────────────────
 @app.route("/")
 @requer_login
 def index():
-    return render_template("index.html",
-                           ca_conectado=ca_conectado(),
-                           usuario=session.get("usuario"))
+    return render(TMPL_INDEX,
+                  ca_conectado=ca_conectado(),
+                  usuario=session.get("usuario"))
 
 
-# ─── OAuth Conta Azul ─────────────────────────────────────────────────────────
 @app.route("/conectar-ca")
 @requer_login
 def conectar_ca():
     import urllib.parse
     state = secrets.token_urlsafe(16)
     session["oauth_state"] = state
-    # O Conta Azul usa Cognito Hosted UI com SPA — o # é processado pelo browser.
-    # Usamos uma página HTML intermediária que redireciona via JS (window.location)
-    # para que o browser envie o fragment corretamente.
     params = urllib.parse.urlencode({
         "response_type": "code",
         "client_id":     CA_CLIENT_ID,
@@ -676,20 +1201,16 @@ def conectar_ca():
         "scope":         "openid profile aws.cognito.signin.user.admin",
     })
     target = f"https://login.contaazul.com/#/oauth/authorize?{params}"
-    # Retorna página HTML que redireciona via JS (necessário para SPA com #)
     return f"""<!DOCTYPE html>
-<html><head><meta charset="UTF-8">
-<title>Conectando Conta Azul...</title>
-</head><body>
-<p style="font-family:sans-serif;text-align:center;margin-top:3rem">
-  Redirecionando para o Conta Azul...</p>
+<html><head><meta charset="UTF-8"><title>Conectando Conta Azul...</title></head>
+<body><p style="font-family:sans-serif;text-align:center;margin-top:3rem">
+Redirecionando para o Conta Azul...</p>
 <script>window.location.href = {repr(target)};</script>
 </body></html>"""
 
 
 @app.route("/callback")
 def callback():
-    # Garante sessão válida (sem @requer_login pois o CA redireciona de volta aqui)
     if not session.get("usuario"):
         return redirect(url_for("pagina_login"))
 
@@ -700,7 +1221,7 @@ def callback():
     log.info("Callback CA: code=%s state=%s error=%s", bool(code), state, error)
 
     if error:
-        flash(f"Autorização cancelada pelo Conta Azul: {error}", "danger")
+        flash(f"Autorização cancelada: {error}", "danger")
         return redirect(url_for("index"))
 
     if not code:
@@ -732,8 +1253,7 @@ def callback():
         session.pop("oauth_state", None)
         flash("Conta Azul conectado com sucesso! ✅", "success")
     except Exception as e:
-        log.error("Erro token CA: %s — resposta: %s", e,
-                  getattr(e, "response", None) and e.response.text)
+        log.error("Erro token CA: %s", e)
         flash(f"Erro ao obter token do Conta Azul: {e}", "danger")
 
     return redirect(url_for("index"))
@@ -748,7 +1268,6 @@ def desconectar_ca():
     return redirect(url_for("index"))
 
 
-# ─── Processamento (cruzamento Stone ↔ CA) ────────────────────────────────────
 @app.route("/processar", methods=["POST"])
 @requer_login
 def processar():
@@ -786,8 +1305,6 @@ def processar():
             log.error("Erro buscar parcelas: %s", e)
 
     resultados = cruzar(df, parcelas_ca)
-
-    # Salva na sessão para /atualizar-ca e /exportar
     session["ultimo_resultado"] = json.dumps(resultados, default=str)
 
     total_bruto   = round(sum(r["bruto"]   for r in resultados), 2)
@@ -796,15 +1313,15 @@ def processar():
     conciliados   = sum(1 for r in resultados if r["status"] == "CONCILIADO")
 
     return jsonify({
-        "total":           len(resultados),
-        "conciliados":     conciliados,
-        "nao_encontrados": len(resultados) - conciliados,
-        "total_bruto":     total_bruto,
-        "total_liquido":   total_liquido,
-        "total_taxa":      total_taxa,
-        "ca_conectado":    ca_conectado(),
+        "total":             len(resultados),
+        "conciliados":       conciliados,
+        "nao_encontrados":   len(resultados) - conciliados,
+        "total_bruto":       total_bruto,
+        "total_liquido":     total_liquido,
+        "total_taxa":        total_taxa,
+        "ca_conectado":      ca_conectado(),
         "parcelas_ca_total": len(parcelas_ca),
-        "resultados":      resultados,
+        "resultados":        resultados,
     })
 
 
@@ -815,7 +1332,7 @@ def atualizar_ca_route():
         return jsonify({"erro": "Conta Azul não conectado."}), 403
 
     dados = request.json or {}
-    ids_sel = set(dados.get("ids", []))  # vazio = todos conciliados
+    ids_sel = set(dados.get("ids", []))
 
     ultimo = session.get("ultimo_resultado")
     if not ultimo:
@@ -831,12 +1348,12 @@ def atualizar_ca_route():
         if ids_sel and r["ca_id"] not in ids_sel:
             continue
         if r.get("atualizado"):
-            continue  # já feito
+            continue
 
         payload_extra = {
             "composicao_valor": {
-                "valor_bruto":  r["bruto"],
-                "taxa":         r["taxa"],
+                "valor_bruto":   r["bruto"],
+                "taxa":          r["taxa"],
                 "valor_liquido": r["liquido"],
             },
             "metodo_pagamento": r["metodo_ca"],
@@ -844,21 +1361,20 @@ def atualizar_ca_route():
 
         res = atualizar_parcela_ca(r["ca_id"], r["ca_versao"], payload_extra)
         if res["ok"]:
-            r["atualizado"]  = True
-            r["erro_patch"]  = ""
+            r["atualizado"] = True
+            r["erro_patch"] = ""
             atualizados += 1
         else:
             r["atualizado"] = False
             r["erro_patch"] = f"HTTP {res['status']}: {res['body']}"
             erros.append({"id": r["ca_id"], "erro": r["erro_patch"]})
 
-    # Atualiza sessão com status de atualizado
     session["ultimo_resultado"] = json.dumps(resultados, default=str)
 
     return jsonify({
         "atualizados": atualizados,
         "erros":       erros,
-        "total":       len([r for r in resultados if r["status"]=="CONCILIADO"]),
+        "total":       len([r for r in resultados if r["status"] == "CONCILIADO"]),
     })
 
 
@@ -925,21 +1441,20 @@ def ajustes():
         flash("Configurações salvas!", "success")
         return redirect(url_for("ajustes"))
     config = json.loads(session.get("config_ajustes","{}"))
-    return render_template("ajustes.html", config=config, usuario=session.get("usuario"))
+    return render(TMPL_AJUSTES, config=config, usuario=session.get("usuario"))
 
 
 @app.route("/debug-token")
 @requer_login
 def debug_token():
-    """Rota de diagnóstico — só em dev."""
     if os.environ.get("FLASK_ENV") == "production":
         return "Não disponível em produção.", 403
     return jsonify({
-        "ca_conectado":    ca_conectado(),
-        "access_token":    session.get("ca_access_token","")[:20] + "…" if session.get("ca_access_token") else None,
-        "refresh_token":   bool(session.get("ca_refresh_token")),
-        "redirect_uri":    CA_REDIRECT_URI,
-        "client_id":       CA_CLIENT_ID,
+        "ca_conectado":  ca_conectado(),
+        "access_token":  (session.get("ca_access_token","")[:20] + "…") if session.get("ca_access_token") else None,
+        "refresh_token": bool(session.get("ca_refresh_token")),
+        "redirect_uri":  CA_REDIRECT_URI,
+        "client_id":     CA_CLIENT_ID,
     })
 
 
