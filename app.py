@@ -658,6 +658,16 @@ TMPL_BASE = r"""<!DOCTYPE html>
   .upload-area:hover, .upload-area.drag { border-color: var(--stone-green); background: rgba(0,200,81,0.05); }
   .spinner-stone { color: var(--stone-green); width: 3rem; height: 3rem; }
   footer { border-top: 1px solid #334155; color: var(--text-muted); font-size: 0.8rem; }
+  /* Legibilidade em fundo escuro */
+  .text-muted { color: #94a3b8 !important; }
+  .text-secondary { color: #94a3b8 !important; }
+  p { color: #e2e8f0; }
+  small { color: #94a3b8; }
+  h1,h2,h3,h4,h5,h6 { color: #f1f5f9; }
+  .card-header { color: #f1f5f9; }
+  .form-label { color: #cbd5e1 !important; }
+  label { color: #cbd5e1; }
+  .upload-area p, .upload-area small { color: #94a3b8; }
 </style>
 </head>
 <body>
