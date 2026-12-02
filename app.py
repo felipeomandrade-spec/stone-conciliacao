@@ -589,12 +589,17 @@ TMPL_BASE = r"""<!DOCTYPE html>
     --bg-dark:     #0f172a;
     --bg-card:     #1e293b;
     --text-muted:  #94a3b8;
+    --bs-body-color: #e2e8f0;
+    --bs-body-bg: #0f172a;
+    --bs-secondary-color: #94a3b8;
   }
   body {
-    background: var(--bg-dark);
-    color: #e2e8f0;
+    background: var(--bg-dark) !important;
+    color: #e2e8f0 !important;
     font-family: 'Segoe UI', system-ui, sans-serif;
   }
+  p, span, div, li, td, th, label, small, .small { color: #e2e8f0; }
+  .text-muted, .text-secondary { color: #94a3b8 !important; }
   .navbar {
     background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
     border-bottom: 1px solid #334155;
