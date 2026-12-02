@@ -1138,7 +1138,16 @@ TMPL_AJUSTES = TMPL_BASE.replace(
 
 # ─── Helpers de render ────────────────────────────────────────────────────────
 def render(template_str: str, **ctx):
-    return render_template_string(template_str, **ctx)
+    from flask import Response
+    html = render_template_string(template_str, **ctx)
+    return Response(html, content_type="text/html; charset=utf-8")
+
+
+@app.after_request
+def set_utf8(response):
+    if response.content_type.startswith("text/html"):
+        response.headers["Content-Type"] = "text/html; charset=utf-8"
+    return response
 
 
 # ─── Auth helpers ─────────────────────────────────────────────────────────────
