@@ -1,340 +1,333 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<base href="/">
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stone → Conta Azul</title>
-<style>
-*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-body{font-family:system-ui,sans-serif;background:#f5f5f0;color:#111;font-size:14px}
-a{color:inherit;text-decoration:none}
-.topbar{background:#111;color:#fff;padding:0 1.5rem;display:flex;align-items:center;justify-content:space-between;height:52px}
-.topbar-title{font-size:15px;font-weight:600}
-.topbar-right{display:flex;gap:12px;align-items:center;font-size:13px}
-.topbar-right a{color:#aaa}.topbar-right a:hover{color:#fff}
-.page{max-width:1000px;margin:0 auto;padding:1.5rem 1rem}
-.card{background:#fff;border:1px solid #e2e2de;border-radius:12px;padding:1.25rem;margin-bottom:1rem}
-.card-title{font-size:11px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:.06em;margin-bottom:1rem}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
-.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem}
-.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:1rem}
-@media(max-width:600px){.grid2,.grid3,.grid4{grid-template-columns:1fr 1fr}}
-.metric{background:#f5f5f0;border-radius:8px;padding:.85rem 1rem}
-.metric-label{font-size:11px;color:#888;margin-bottom:4px}
-.metric-value{font-size:20px;font-weight:600}
-.metric-sub{font-size:11px;color:#888;margin-top:3px}
-.flash{border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:1rem}
-.flash-ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534}
-.flash-err{background:#fff0f0;border:1px solid #fca5a5;color:#991b1b}
-.btn{padding:9px 20px;border-radius:8px;font-size:14px;cursor:pointer;border:1px solid #ddd;background:#f5f5f0;color:#111;display:inline-block}
-.btn:hover{background:#eee}
-.btn-primary{background:#111;color:#fff;border-color:transparent}
-.btn-primary:hover{background:#333}
-.btn-green{background:#166534;color:#fff;border-color:transparent}
-.btn-green:hover{background:#14532d}
-.btn-danger{color:#991b1b;border-color:#fca5a5;background:transparent}
-.btn-danger:hover{background:#fff0f0}
-.badge-ca{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:4px 10px;border-radius:99px;font-weight:500}
-.badge-ca.conn{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
-.badge-ca.disconn{background:#f5f5f0;color:#888;border:1px solid #ddd}
-.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
-.drop-zone{border:2px dashed #ddd;border-radius:10px;padding:2rem;text-align:center;cursor:pointer}
-.drop-zone:hover,.drop-zone.over{background:#f5f5f0;border-color:#aaa}
-.drop-title{font-size:15px;font-weight:600;margin-bottom:6px}
-.drop-sub{font-size:13px;color:#888}
-label.fl{font-size:12px;color:#888;display:block;margin-bottom:4px}
-input[type=text],input[type=date],select{width:100%;padding:8px 10px;border:1px solid #ddd;border-radius:8px;font-size:13px;background:#fff;outline:none;color:#111}
-input:focus,select:focus{border-color:#888}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;padding:8px 10px;font-weight:500;color:#888;border-bottom:1px solid #eee;font-size:12px;white-space:nowrap}
-td{padding:7px 10px;border-bottom:1px solid #f0f0ec;white-space:nowrap}
-tr:last-child td{border-bottom:none}
-tr:hover td{background:#fafaf8}
-.tscroll{overflow-x:auto}
-.empty{text-align:center;padding:2rem;color:#aaa}
-.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;font-weight:500}
-.t-ok{background:#dcfce7;color:#14532d}
-.t-err{background:#fee2e2;color:#991b1b}
-.t-cred{background:#dbeafe;color:#1e40af}
-.t-deb{background:#dcfce7;color:#14532d}
-.t-pix{background:#d1fae5;color:#064e3b}
-.info-box{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:12px 16px;font-size:13px;color:#1e40af;margin-bottom:1rem}
-.warn-box{background:#fefce8;border:1px solid #fde68a;border-radius:8px;padding:12px 16px;font-size:13px;color:#92400e;margin-bottom:1rem}
-.step{display:flex;gap:12px;margin-bottom:1rem}
-.step-num{width:26px;height:26px;border-radius:50%;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0;margin-top:2px}
-.step-body{font-size:13px;line-height:1.6}
-.step-body strong{display:block;font-size:14px;margin-bottom:2px}
-.form-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
-.form-group{flex:1;min-width:160px}
-</style>
-</head>
-<body>
+{% extends "base.html" %}
+{% block title %}Conciliação Stone{% endblock %}
 
-<div class="topbar">
-  <span class="topbar-title">Stone → Conta Azul</span>
-  <div class="topbar-right">
-    {% if conectado %}
-      <span class="badge-ca conn"><span class="dot"></span> Conta Azul conectado</span>
-      <a href="/desconectar">Desconectar</a>
-    {% else %}
-      <span class="badge-ca disconn"><span class="dot"></span> Conta Azul desconectado</span>
-      <a href="/conectar" style="background:#1d4ed8;color:#fff;padding:5px 12px;border-radius:6px;font-size:13px">Conectar Conta Azul</a>
-    {% endif %}
-    <a href="/logout">Sair</a>
+{% block content %}
+<!-- Status bar -->
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <div class="card h-100">
+      <div class="card-body d-flex align-items-center gap-3">
+        <i class="bi bi-credit-card-2-front display-6 text-success"></i>
+        <div>
+          <div class="fw-bold">Stone</div>
+          <span class="badge bg-success">Pronto para importar</span>
+          <div class="text-muted small mt-1">Mix Shop — Conta 19688616-2</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="card h-100">
+      <div class="card-body d-flex align-items-center gap-3">
+        <i class="bi bi-cloud display-6 {{ 'text-success' if ca_conectado else 'text-danger' }}"></i>
+        <div>
+          <div class="fw-bold">Conta Azul</div>
+          {% if ca_conectado %}
+            <span class="badge badge-conectado">Conectado</span>
+            <a href="{{ url_for('desconectar_ca') }}" class="btn btn-sm btn-outline-danger ms-2 py-0">Desconectar</a>
+            <div class="text-muted small mt-1">API v2 — tokens ativos</div>
+          {% else %}
+            <span class="badge badge-desconectado">Não conectado</span>
+            <a href="{{ url_for('conectar_ca') }}" class="btn btn-sm btn-outline-success ms-2 py-0">
+              <i class="bi bi-box-arrow-in-right me-1"></i>Conectar agora
+            </a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
-<div class="page">
+<!-- Duas opções -->
+<div class="row g-4 mb-4">
 
-  {% for cat, msg in get_flashed_messages(with_categories=True) %}
-    <div class="flash flash-{{ 'ok' if cat == 'ok' else 'err' }}">{{ msg }}</div>
-  {% endfor %}
-  {% if erro_msg is defined and erro_msg %}
-    <div class="flash flash-err">{{ erro_msg }}</div>
-  {% endif %}
-  {% if ok_msg is defined and ok_msg %}
-    <div class="flash flash-ok">{{ ok_msg }}</div>
-  {% endif %}
-
-  <!-- Como funciona -->
-  {% if not vendas and not resultado %}
-  <div class="card">
-    <div class="card-title">Como funciona</div>
-    <div class="step">
-      <div class="step-num">1</div>
-      <div class="step-body">
-        <strong>Exporte o relatório da Stone</strong>
-        No portal Stone, exporte as vendas do período como <code>.xlsx</code>.
-      </div>
-    </div>
-    <div class="step">
-      <div class="step-num">2</div>
-      <div class="step-body">
-        <strong>Importe aqui</strong>
-        Arraste o arquivo abaixo. A ferramenta lê taxas, datas e tipos automaticamente.
-      </div>
-    </div>
-    <div class="step">
-      <div class="step-num">3</div>
-      <div class="step-body">
-        <strong>Conecte o Conta Azul</strong>
-        Clique em "Conectar Conta Azul" no topo e autorize o acesso.
-      </div>
-    </div>
-    <div class="step">
-      <div class="step-num">4</div>
-      <div class="step-body">
-        <strong>Processe</strong>
-        A ferramenta busca as contas a receber em aberto do Conta Azul, cruza com a Stone e preenche automaticamente: data de recebimento correta, valor líquido, taxa, método de pagamento e conta bancária. Depois é só importar o OFX que a conciliação bate automaticamente.
-      </div>
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- Upload -->
-  <div class="card">
-    <div class="card-title">1. Importar Excel da Stone</div>
-    <form method="POST" action="/upload" enctype="multipart/form-data" id="upload-form">
-      <div class="drop-zone" id="drop-zone" onclick="document.getElementById('arquivo').click()"
-           ondragover="dzOver(event)" ondragleave="dzOut(event)" ondrop="dzDrop(event)">
-        <div class="drop-title">
-          {% if vendas %}
-            ✓ {{ vendas|length }} transações carregadas — arraste novo arquivo para substituir
+  <!-- Opção 1: Conciliação automática -->
+  <div class="col-lg-7">
+    <div class="card h-100" style="border-color: {{ '#00C851' if ca_conectado else '#475569' }};">
+      <div class="card-header" style="background: {{ 'rgba(0,200,81,0.1)' if ca_conectado else 'rgba(71,85,105,0.3)' }};">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-lightning-charge-fill {{ 'text-success' if ca_conectado else 'text-muted' }}"></i>
+          <span class="fw-bold">Conciliação Automática no Conta Azul</span>
+          {% if ca_conectado %}
+            <span class="badge bg-success ms-auto">Disponível</span>
           {% else %}
-            Arraste o arquivo .xlsx aqui
+            <span class="badge bg-secondary ms-auto">Requer conexão CA</span>
           {% endif %}
         </div>
-        <div class="drop-sub">relatório de vendas exportado do portal Stone</div>
       </div>
-      <input type="file" id="arquivo" name="arquivo" accept=".xlsx" style="display:none"
-             onchange="document.getElementById('upload-form').submit()">
-    </form>
-    {% if vendas %}
-    <div style="margin-top:.75rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-      {% set total_bruto = vendas|sum(attribute='bruto') %}
-      {% set total_liq   = vendas|sum(attribute='liquido') %}
-      {% set total_taxa  = vendas|sum(attribute='taxa') %}
-      <div style="font-size:13px;color:#555">
-        Bruto: <strong>R$ {{ "%.2f"|format(total_bruto)|replace(".",",") }}</strong> &nbsp;|&nbsp;
-        Taxas: <strong style="color:#991b1b">R$ {{ "%.2f"|format(total_taxa)|replace(".",",") }}</strong> &nbsp;|&nbsp;
-        Líquido: <strong style="color:#166534">R$ {{ "%.2f"|format(total_liq)|replace(".",",") }}</strong>
-      </div>
-      <a href="/limpar" class="btn btn-danger" style="font-size:12px;padding:4px 12px">Limpar</a>
-    </div>
-    {% endif %}
-  </div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">
+          Cruza cada venda do relatório Stone com a conta a receber correspondente no Conta Azul
+          e <strong>atualiza automaticamente</strong> a taxa e o valor líquido via API.
+          Você não precisa abrir o CA.
+        </p>
 
-  <!-- Processar -->
-  <div class="card">
-    <div class="card-title">2. Processar conciliação</div>
-
-    {% if not conectado %}
-      <div class="info-box">Conecte o Conta Azul no topo da página para habilitar o processamento automático.</div>
-      {% if not ca_configurado %}
-      <div class="warn-box">⚠️ Variáveis CA_CLIENT_ID e CA_CLIENT_SECRET não encontradas. Verifique as variáveis no Railway.</div>
-      {% endif %}
-      <a href="/conectar" class="btn btn-primary">Conectar Conta Azul</a>
-    {% else %}
-      <div class="info-box">
-        A ferramenta vai buscar todas as contas a receber <strong>em aberto</strong> no Conta Azul no período informado, cruzar com as transações da Stone pelo valor bruto, e preencher automaticamente: <strong>data de recebimento, valor líquido, taxa e conta bancária</strong>. Depois é só importar o OFX da Stone que a conciliação acontece automaticamente.
-      </div>
-      <form method="POST" action="/processar" id="form-processar">
-        <div class="form-row" style="margin-bottom:1rem">
-          <div class="form-group">
-            <label class="fl">Período — data inicial</label>
-            <input type="date" name="data_de" id="data_de" required>
-          </div>
-          <div class="form-group">
-            <label class="fl">Período — data final</label>
-            <input type="date" name="data_ate" id="data_ate" required>
-          </div>
-          <div class="form-group" style="flex:2">
-            <label class="fl">Conta bancária Stone no Conta Azul</label>
-            <select name="id_conta" id="sel-conta" required>
-              <option value="">Carregando contas...</option>
-            </select>
-          </div>
+        <div class="upload-area" id="uploadAreaConc" onclick="document.getElementById('arquivoConc').click()">
+          <i class="bi bi-file-earmark-spreadsheet display-5 text-success mb-2"></i>
+          <p class="mb-1 fw-semibold">Arraste o relatório Stone aqui</p>
+          <p class="text-muted small">Excel (.xlsx) ou CSV exportado da Stone</p>
+          <input type="file" id="arquivoConc" accept=".xlsx,.xls,.csv" style="display:none">
         </div>
-        <button type="submit" class="btn btn-green"
-                onclick="return confirm('Processar e atualizar as contas a receber no Conta Azul?')">
-          Processar conciliação automática
-        </button>
-      </form>
-    {% endif %}
+        <div id="nomeConc" class="mt-2 text-muted small" style="display:none"></div>
+
+        <div class="d-flex gap-2 mt-3">
+          <button class="btn btn-stone px-4" id="btnProcessar" disabled>
+            <i class="bi bi-search me-1"></i>Buscar e Cruzar
+          </button>
+          {% if not ca_conectado %}
+          <a href="{{ url_for('conectar_ca') }}" class="btn btn-outline-success">
+            <i class="bi bi-plug me-1"></i>Conectar CA primeiro
+          </a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
   </div>
 
-  <!-- Resultado -->
-  {% if resultado %}
+  <!-- Opção 2: Só planilha -->
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-header">
+        <i class="bi bi-file-earmark-excel me-2 text-success"></i>
+        <span class="fw-bold">Gerar Planilha com Taxas</span>
+      </div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">
+          Gera a planilha formatada (3 abas: Detalhe, Por Recebimento, Resumo)
+          com as taxas Stone calculadas — sem precisar conectar o CA.
+        </p>
+        <form action="{{ url_for('gerar_planilha') }}" method="POST" enctype="multipart/form-data">
+          <div class="upload-area mb-3" onclick="document.getElementById('arquivoPlilha').click()" style="padding:1.5rem">
+            <i class="bi bi-table text-success mb-1 fs-3"></i>
+            <p class="mb-0 small fw-semibold">Selecionar arquivo Stone</p>
+            <input type="file" id="arquivoPlilha" name="arquivo" accept=".xlsx,.xls,.csv"
+                   style="display:none" onchange="this.form.querySelector('button').disabled=false; this.form.querySelector('span').textContent=this.files[0].name">
+          </div>
+          <span class="text-muted small d-block mb-2" style="min-height:1.2em"></span>
+          <button type="submit" class="btn btn-outline-success w-100" disabled>
+            <i class="bi bi-download me-1"></i>Baixar Planilha
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Loading -->
+<div id="loading" style="display:none" class="text-center py-4">
+  <div class="spinner-border spinner-stone" role="status"></div>
+  <p class="mt-3 text-muted">
+    Lendo relatório Stone e buscando parcelas no Conta Azul…<br>
+    <small>Isso pode levar alguns segundos dependendo do volume de vendas.</small>
+  </p>
+</div>
+
+<!-- Resultado -->
+<div id="resultado" style="display:none">
+  <!-- Stats -->
+  <div class="row g-3 mb-3" id="stats"></div>
+
+  <!-- Ações -->
+  <div class="card mb-3">
+    <div class="card-body d-flex flex-wrap gap-2 align-items-center">
+      <span class="text-muted small me-auto" id="infoResultado"></span>
+
+      {% if ca_conectado %}
+      <button class="btn btn-success px-4" id="btnAtualizarTudo">
+        <i class="bi bi-cloud-upload-fill me-2"></i>Atualizar TUDO no CA
+      </button>
+      <button class="btn btn-outline-warning" id="btnAtualizarSel">
+        <i class="bi bi-cloud-upload me-1"></i>Atualizar Selecionados
+      </button>
+      {% endif %}
+
+      <a href="{{ url_for('exportar') }}" class="btn btn-outline-secondary" id="btnExportar">
+        <i class="bi bi-download me-1"></i>Exportar xlsx
+      </a>
+
+      <input type="text" id="filtro" class="form-control form-control-sm bg-dark text-light border-secondary"
+             placeholder="Filtrar…" style="width:160px">
+    </div>
+  </div>
+
+  <!-- Tabela -->
   <div class="card">
-    <div class="card-title">Resultado do processamento</div>
-
-    <div class="grid4" style="margin-bottom:1rem">
-      <div class="metric">
-        <div class="metric-label">Encontradas no CA</div>
-        <div class="metric-value">{{ resultado.total_ca }}</div>
-        <div class="metric-sub">contas a receber</div>
-      </div>
-      <div class="metric">
-        <div class="metric-label">Atualizadas</div>
-        <div class="metric-value" style="color:#166534">{{ resultado.ok }}</div>
-        <div class="metric-sub">com sucesso</div>
-      </div>
-      <div class="metric">
-        <div class="metric-label">Sem correspondência</div>
-        <div class="metric-value" style="color:{% if resultado.sem_match|length > 0 %}#92400e{% else %}#166534{% endif %}">{{ resultado.sem_match|length }}</div>
-        <div class="metric-sub">na Stone</div>
-      </div>
-      <div class="metric">
-        <div class="metric-label">Erros</div>
-        <div class="metric-value" style="color:{% if resultado.erros|length > 0 %}#991b1b{% else %}#166534{% endif %}">{{ resultado.erros|length }}</div>
-        <div class="metric-sub">na API</div>
-      </div>
+    <div class="card-body p-0" style="overflow-x:auto; max-height:520px; overflow-y:auto;">
+      <table class="table table-dark table-sm mb-0" id="tabela">
+        <thead style="position:sticky;top:0;background:#1e293b;z-index:1;">
+          <tr>
+            <th><input type="checkbox" id="selAll"></th>
+            <th>Data Venda</th>
+            <th>Recebimento</th>
+            <th>Tipo</th>
+            <th>Bandeira</th>
+            <th class="text-end">Bruto</th>
+            <th class="text-end">Taxa</th>
+            <th class="text-end">Líquido</th>
+            <th>NSU Stone</th>
+            <th>Match</th>
+            <th>CA Vencimento</th>
+            <th>Status</th>
+            <th>CA atualizado</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
     </div>
+  </div>
 
-    {% if resultado.ok > 0 %}
-    <div class="info-box" style="margin-bottom:1rem">
-      <strong>{{ resultado.ok }} contas atualizadas com sucesso.</strong> Agora importe o OFX da Stone em <em>Extrato → Importar OFX</em> — os lançamentos já estão com datas e valores corretos e a conciliação vai bater automaticamente.
-    </div>
-    {% endif %}
-
-    {% if resultado.sem_match %}
-    <div class="warn-box" style="margin-bottom:1rem">
-      <strong>{{ resultado.sem_match|length }} conta(s) não encontrada(s) na Stone</strong> — podem ser vendas em dinheiro, estornos, ou período fora do relatório importado:<br>
-      <span style="font-size:12px">{{ resultado.sem_match[:10]|join(" · ") }}{% if resultado.sem_match|length > 10 %} e mais {{ resultado.sem_match|length - 10 }}...{% endif %}</span>
-    </div>
-    {% endif %}
-
-    {% if resultado.detalhes %}
-    <div class="tscroll">
-    <table>
-      <thead>
-        <tr>
-          <th>Descrição (CA)</th>
-          <th>Tipo</th>
-          <th>Bandeira</th>
-          <th>Bruto</th>
-          <th>Taxa</th>
-          <th>Líquido</th>
-          <th>Recebimento</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for d in resultado.detalhes %}
-        <tr>
-          <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis">{{ d.descricao }}</td>
-          <td>
-            {% if d.tipo == 'credito' %}<span class="tag t-cred">Crédito</span>
-            {% elif d.tipo == 'debito' %}<span class="tag t-deb">Débito</span>
-            {% else %}<span class="tag t-pix">PIX</span>{% endif %}
-          </td>
-          <td>{{ d.bandeira }}</td>
-          <td>R$ {{ "%.2f"|format(d.bruto)|replace(".",",") }}</td>
-          <td style="color:#991b1b">R$ {{ "%.2f"|format(d.taxa)|replace(".",",") }}</td>
-          <td style="color:#166534;font-weight:600">R$ {{ "%.2f"|format(d.liquido)|replace(".",",") }}</td>
-          <td>{{ d.recebimento[8:10] }}/{{ d.recebimento[5:7] }}/{{ d.recebimento[0:4] }}</td>
-          <td>
-            {% if d.status == 'ok' %}
-              <span class="tag t-ok">Atualizado</span>
-            {% else %}
-              <span class="tag t-err" title="{{ d.detalhe }}">Erro</span>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    {% endif %}
+  {% if not ca_conectado %}
+  <div class="alert alert-info mt-3">
+    <i class="bi bi-info-circle me-2"></i>
+    Para aplicar as correções automaticamente no Conta Azul,
+    <a href="{{ url_for('conectar_ca') }}" class="alert-link">conecte sua conta</a>
+    e processe o arquivo novamente.
   </div>
   {% endif %}
-
 </div>
 
 <script>
-function dzOver(e){e.preventDefault();document.getElementById('drop-zone').classList.add('over');}
-function dzOut(e){document.getElementById('drop-zone').classList.remove('over');}
-function dzDrop(e){
-  e.preventDefault();dzOut(e);
-  if(e.dataTransfer.files[0]){
-    document.getElementById('arquivo').files=e.dataTransfer.files;
-    document.getElementById('upload-form').submit();
-  }
-}
+const area = document.getElementById('uploadAreaConc');
+const inp  = document.getElementById('arquivoConc');
+const btn  = document.getElementById('btnProcessar');
+const nomEl= document.getElementById('nomeConc');
 
-{% if conectado %}
-fetch(window.location.origin+'/api/contas-financeiras').then(r=>r.json()).then(data=>{
-  const s=document.getElementById('sel-conta');
-  if(!s)return;
-  if(data.length){
-    s.innerHTML=data.map(c=>`<option value="${c.id}">${c.nome}</option>`).join('');
-    // Tenta pré-selecionar Stone
-    const stone=data.find(c=>c.nome.toLowerCase().includes('stone'));
-    if(stone)s.value=stone.id;
-  } else {
-    s.innerHTML='<option value="">Nenhuma conta encontrada</option>';
-  }
-}).catch(()=>{
-  const s=document.getElementById('sel-conta');
-  if(s)s.innerHTML='<option value="">Erro ao carregar</option>';
+let dadosGlobais = null;
+
+['dragover','dragenter'].forEach(e => area.addEventListener(e, ev => {
+  ev.preventDefault(); area.classList.add('drag');
+}));
+['dragleave','drop'].forEach(e => area.addEventListener(e, () => area.classList.remove('drag')));
+area.addEventListener('drop', ev => {
+  ev.preventDefault();
+  if (ev.dataTransfer.files[0]) { inp.files = ev.dataTransfer.files; selecionou(ev.dataTransfer.files[0]); }
 });
-{% endif %}
+inp.addEventListener('change', () => inp.files[0] && selecionou(inp.files[0]));
 
-// Pré-preenche datas com o mês atual
-const hoje=new Date();
-const y=hoje.getFullYear();
-const m=String(hoje.getMonth()+1).padStart(2,'0');
-const d=String(hoje.getDate()).padStart(2,'0');
-const de=document.getElementById('data_de');
-const ate=document.getElementById('data_ate');
-if(de&&!de.value){
-  // Primeiro dia do mês
-  de.value=`${y}-${m}-01`;
+function selecionou(f) {
+  nomEl.textContent = `📄 ${f.name} — ${(f.size/1024).toFixed(1)} KB`;
+  nomEl.style.display = 'block';
+  btn.disabled = false;
 }
-if(ate&&!ate.value){
-  ate.value=`${y}-${m}-${d}`;
+
+btn.addEventListener('click', async () => {
+  if (!inp.files[0]) return;
+  const fd = new FormData();
+  fd.append('arquivo', inp.files[0]);
+
+  document.getElementById('loading').style.display = 'block';
+  document.getElementById('resultado').style.display = 'none';
+  btn.disabled = true;
+
+  try {
+    const r = await fetch('/processar', {method:'POST', body:fd});
+    const d = await r.json();
+    if (d.erro) { alert('Erro: ' + d.erro); return; }
+    dadosGlobais = d;
+    renderizar(d);
+  } catch(e) {
+    alert('Erro de comunicação: ' + e);
+  } finally {
+    document.getElementById('loading').style.display = 'none';
+    btn.disabled = false;
+  }
+});
+
+function fmt(v) {
+  return 'R$ ' + Number(v).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+function renderizar(d) {
+  const pct = d.total ? Math.round(d.conciliados/d.total*100) : 0;
+  document.getElementById('infoResultado').textContent =
+    `${d.total} vendas processadas — ${d.parcelas_ca_total||0} parcelas encontradas no CA`;
+
+  document.getElementById('stats').innerHTML = `
+    <div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num">${d.total}</div><div class="stat-label">Vendas</div></div></div>
+    <div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-success">${d.conciliados}</div><div class="stat-label">Conciliadas (${pct}%)</div></div></div>
+    <div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-danger">${d.nao_encontrados}</div><div class="stat-label">Não encontradas</div></div></div>
+    <div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num">${fmt(d.total_bruto)}</div><div class="stat-label">Total Bruto</div></div></div>
+    <div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-warning">${fmt(d.total_taxa)}</div><div class="stat-label">Total Taxas</div></div></div>
+    <div class="col-6 col-md-2"><div class="stat-card"><div class="stat-num text-success">${fmt(d.total_liquido)}</div><div class="stat-label">Total Líquido</div></div></div>
+  `;
+
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '';
+  d.resultados.forEach(r => {
+    const ok  = r.status === 'CONCILIADO';
+    const atl = r.atualizado;
+    const tr  = document.createElement('tr');
+    tr.className = ok ? (atl ? 'status-atl' : 'status-ok') : 'status-err';
+    tr.innerHTML = `
+      <td><input type="checkbox" class="sel-row" value="${r.ca_id}" ${!ok?'disabled':''}></td>
+      <td>${r.data_venda}</td>
+      <td>${r.data_recebimento}</td>
+      <td><span class="badge bg-${r.tipo==='PIX'?'info':r.tipo==='Crédito'?'primary':'secondary'}">${r.tipo}</span></td>
+      <td class="text-muted small">${r.bandeira}</td>
+      <td class="text-end">${fmt(r.bruto)}</td>
+      <td class="text-end text-warning">${fmt(r.taxa)}</td>
+      <td class="text-end text-success">${fmt(r.liquido)}</td>
+      <td class="small text-muted">${r.nsu_stone||'—'}</td>
+      <td><span class="badge bg-secondary" style="font-size:.7rem">${r.metodo_match}</span></td>
+      <td class="small">${r.ca_vencimento||'—'}</td>
+      <td><span class="badge ${ok?'bg-success':'bg-danger'}">${r.status}</span></td>
+      <td class="text-center">${atl ? '<i class="bi bi-check-circle-fill text-success"></i>' : (ok ? '<i class="bi bi-clock text-warning"></i>' : '—')}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('resultado').style.display = 'block';
+  window.scrollTo({top: document.getElementById('resultado').offsetTop - 80, behavior:'smooth'});
+}
+
+document.getElementById('filtro').addEventListener('input', function() {
+  const q = this.value.toLowerCase();
+  document.querySelectorAll('#tbody tr').forEach(tr => {
+    tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+});
+
+document.getElementById('selAll').addEventListener('change', function() {
+  document.querySelectorAll('.sel-row:not(:disabled)').forEach(cb => cb.checked = this.checked);
+});
+
+const btnTudo = document.getElementById('btnAtualizarTudo');
+if (btnTudo) { btnTudo.addEventListener('click', () => executarAtualizacao([])); }
+
+const btnSel = document.getElementById('btnAtualizarSel');
+if (btnSel) {
+  btnSel.addEventListener('click', () => {
+    const ids = [...document.querySelectorAll('.sel-row:checked')].map(cb => cb.value);
+    if (!ids.length) { alert('Selecione ao menos uma linha conciliada.'); return; }
+    executarAtualizacao(ids);
+  });
+}
+
+async function executarAtualizacao(ids) {
+  const label = ids.length ? `${ids.length} parcela(s) selecionada(s)` : 'TODAS as parcelas conciliadas';
+  if (!confirm(`Atualizar ${label} no Conta Azul com taxa e valor líquido da Stone?\n\nEssa ação não pode ser desfeita.`)) return;
+
+  if (btnTudo) btnTudo.disabled = true;
+  if (btnSel)  btnSel.disabled  = true;
+
+  try {
+    const r   = await fetch('/atualizar-ca', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ids})
+    });
+    const res = await r.json();
+    if (res.erro) { alert('Erro: ' + res.erro); return; }
+    let msg = `✅ ${res.atualizados} parcela(s) atualizada(s) no Conta Azul com taxa e valor líquido corretos.`;
+    if (res.erros.length) msg += `\n\n⚠️ ${res.erros.length} erro(s) — verifique o log.`;
+    alert(msg);
+    location.reload();
+  } catch(e) {
+    alert('Erro de comunicação: ' + e);
+  } finally {
+    if (btnTudo) btnTudo.disabled = false;
+    if (btnSel)  btnSel.disabled  = false;
+  }
 }
 </script>
-</body>
-</html>
+% endblock %}
