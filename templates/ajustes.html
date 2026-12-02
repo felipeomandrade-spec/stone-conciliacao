@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Ajustes — Conciliação Stone{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-header">
+        <i class="bi bi-sliders me-2"></i>Configurações de Conciliação
+      </div>
+      <div class="card-body">
+        <form method="POST">
+          <!-- Filial -->
+          <h6 class="text-warning mb-3">
+            <i class="bi bi-building me-2"></i>Período da Filial na Conta Matriz
+          </h6>
+          <p class="text-muted small mb-3">
+            Durante este período, algumas vendas da filial foram recebidas na conta da matriz.
+            O sistema vai <strong>sinalizar</strong> (mas não excluir automaticamente) essas transações,
+            permitindo revisão manual antes de enviar ao Conta Azul.
+          </p>
+          <div class="row g-3 mb-4">
+            <div class="col-md-4">
+              <label class="form-label text-muted small">CNPJ da Filial</label>
+              <input type="text" name="filial_cnpj" class="form-control bg-dark text-light border-secondary"
+                     placeholder="XX.XXX.XXX/XXXX-XX"
+                     value="{{ config.get('filial_cnpj', '') }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label text-muted small">Data Inicio (filial na matriz)</label>
+              <input type="date" name="filial_data_inicio" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('filial_data_inicio', '') }}">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label text-muted small">Data Fim (filial separada)</label>
+              <input type="date" name="filial_data_fim" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('filial_data_fim', '') }}">
+            </div>
+          </div>
+
+          <hr class="border-secondary mb-4">
+
+          <!-- Transição de titularidade -->
+          <h6 class="text-warning mb-3">
+            <i class="bi bi-person-badge me-2"></i>Período de Transição de Titularidade
+          </h6>
+          <p class="text-muted small mb-3">
+            Durante a transição contratual do titular, algumas vendas podem não aparecer no extrato Stone.
+            O sistema vai marcar essas vendas com "transicao" para verificação manual.
+          </p>
+          <div class="row g-3 mb-4">
+            <div class="col-md-6">
+              <label class="form-label text-muted small">Data Inicio da Transição</label>
+              <input type="date" name="transicao_inicio" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('transicao_inicio', '') }}">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label text-muted small">Data Fim da Transição</label>
+              <input type="date" name="transicao_fim" class="form-control bg-dark text-light border-secondary"
+                     value="{{ config.get('transicao_fim', '') }}">
+            </div>
+          </div>
+
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-stone px-4">
+              <i class="bi bi-check-lg me-2"></i>Salvar Configurações
+            </button>
+            <a href="{{ url_for('index') }}" class="btn btn-outline-secondary px-4">
+              <i class="bi bi-arrow-left me-2"></i>Voltar
+            </a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card mb-3">
+      <div class="card-header"><i class="bi bi-info-circle me-2"></i>Como funciona</div>
+      <div class="card-body">
+        <ol class="text-muted small ps-3">
+          <li class="mb-2">Exporte o relatório de vendas na <strong>Stone</strong> (Excel ou CSV) </li>
+          <li class="mb-2">Importe o arquivo na tela inicial</li>
+          <li class="mb-2">Oj sistema cruza cada venda com as contas a receber do <strong>Conta Azul</strong> pelo valor bruto e data</li>
+          <li class="mb-2">As taxas Stone (MDR + unificado) são calculadas automaticamente</li>
+          <li class="mb-2">Você revisa e clica em <strong>"Atualizar CA"</strong> para corrigir os valores no Conta Azul</li>
+          <li class="mb-0">Ou exporta a planilha para fazer ajustes manuais</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><i class="bi bi-exclamation-triangle me-2"></i>Casos especiais</div>
+      <div class="card-body">
+        <div class="text-muted small">
+          <p><strong class="text-warning">Filial na matriz:</strong> vendas da filial recebidas na conta matriz são marcadas em <span class="badge bg-warning text-dark">amarelo</span> para revisão.</p>
+          <p class="mb-0"><strong class="text-warning">Transição de titular:</strong> vendas do período transitório são marcadas para verificação manual — podem não aparecer no extrato.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
