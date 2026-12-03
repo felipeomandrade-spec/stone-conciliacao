@@ -218,11 +218,11 @@ def _refresh_token_se_necessario():
 
 def ca_get(path: str, params: dict = None):
     r = requests.get(f"{CA_API_BASE}{path}", headers=_ca_bearer(),
-                     params=params, timeout=30)
+                     params=params, timeout=15)
     if r.status_code == 401:
         if _refresh_token_se_necessario():
             r = requests.get(f"{CA_API_BASE}{path}", headers=_ca_bearer(),
-                             params=params, timeout=30)
+                             params=params, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -240,10 +240,11 @@ def ca_patch(path: str, payload: dict):
 def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
     parcelas = []
     pagina   = 1
-    tamanho  = 200
+    tamanho  = 100   # menor para cada request ser mais rápida
+    max_pag  = 30    # limite de segurança para não timeout
     data_ate_ext = data_ate + timedelta(days=7)
 
-    while True:
+    while pagina <= max_pag:
         params = {
             "pagina":             pagina,
             "tamanho_pagina":     tamanho,
@@ -257,7 +258,7 @@ def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
                 params=params,
             )
         except Exception as e:
-            log.error("Erro buscar parcelas CA: %s", e)
+            log.error("Erro buscar parcelas CA pag %d: %s", pagina, e)
             break
 
         items = data if isinstance(data, list) else data.get("items", data.get("content", []))
@@ -271,6 +272,7 @@ def buscar_parcelas_ca(data_de: date, data_ate: date) -> list:
             break
         pagina += 1
 
+    log.info("buscar_parcelas_ca: %d parcelas em %d páginas", len(parcelas), pagina)
     return parcelas
 
 
@@ -1301,62 +1303,80 @@ def desconectar_ca():
 @app.route("/processar", methods=["POST"])
 @requer_login
 def processar():
-    arquivo = request.files.get("arquivo")
-    if not arquivo or not arquivo.filename:
-        return jsonify({"erro": "Nenhum arquivo enviado."}), 400
-
-    ext = arquivo.filename.lower().rsplit(".", 1)[-1]
-    if ext not in ("xlsx", "xls", "csv"):
-        return jsonify({"erro": "Envie um arquivo .xlsx ou .csv da Stone."}), 400
-
-    with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tmp:
-        arquivo.save(tmp.name)
-        tmp_path = tmp.name
-
     try:
-        df = ler_stone(tmp_path)
-    except Exception as e:
-        return jsonify({"erro": f"Erro ao ler arquivo: {e}"}), 500
-    finally:
-        os.unlink(tmp_path)
+        arquivo = request.files.get("arquivo")
+        if not arquivo or not arquivo.filename:
+            return jsonify({"erro": "Nenhum arquivo enviado."}), 400
 
-    if df.empty:
-        return jsonify({"erro": "Nenhuma venda APROVADA encontrada."}), 400
+        ext = arquivo.filename.lower().rsplit(".", 1)[-1]
+        if ext not in ("xlsx", "xls", "csv"):
+            return jsonify({"erro": "Envie um arquivo .xlsx ou .csv da Stone."}), 400
 
-    data_min = df["data_venda"].min()
-    data_max = df["data_venda"].max()
-
-    parcelas_ca = []
-    if ca_conectado():
+        tmp_path = None
         try:
-            parcelas_ca = buscar_parcelas_ca(data_min, data_max)
-            log.info("Parcelas CA encontradas: %d", len(parcelas_ca))
+            with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tmp:
+                arquivo.save(tmp.name)
+                tmp_path = tmp.name
+            df = ler_stone(tmp_path)
         except Exception as e:
-            log.error("Erro buscar parcelas: %s", e)
+            log.error("Erro ao ler arquivo Stone: %s", e)
+            return jsonify({"erro": f"Erro ao ler arquivo: {e}"}), 500
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
 
-    resultados = cruzar(df, parcelas_ca)
-    # Salvar em arquivo temporário para evitar cookie grande (limite 4KB)
-    tmp_res = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
-    json.dump(resultados, tmp_res, default=str)
-    tmp_res.close()
-    session["ultimo_resultado_path"] = tmp_res.name
+        if df.empty:
+            return jsonify({"erro": "Nenhuma venda APROVADA encontrada."}), 400
 
-    total_bruto   = round(sum(r["bruto"]   for r in resultados), 2)
-    total_liquido = round(sum(r["liquido"] for r in resultados), 2)
-    total_taxa    = round(sum(r["taxa"]    for r in resultados), 2)
-    conciliados   = sum(1 for r in resultados if r["status"] == "CONCILIADO")
+        data_min = df["data_venda"].min()
+        data_max = df["data_venda"].max()
 
-    return jsonify({
-        "total":             len(resultados),
-        "conciliados":       conciliados,
-        "nao_encontrados":   len(resultados) - conciliados,
-        "total_bruto":       total_bruto,
-        "total_liquido":     total_liquido,
-        "total_taxa":        total_taxa,
-        "ca_conectado":      ca_conectado(),
-        "parcelas_ca_total": len(parcelas_ca),
-        "resultados":        resultados,
-    })
+        parcelas_ca = []
+        if ca_conectado():
+            try:
+                parcelas_ca = buscar_parcelas_ca(data_min, data_max)
+                log.info("Parcelas CA encontradas: %d", len(parcelas_ca))
+            except Exception as e:
+                log.error("Erro buscar parcelas CA: %s", e)
+                # Continua sem parcelas CA em vez de falhar
+
+        resultados = cruzar(df, parcelas_ca)
+
+        # Salvar em arquivo temporário para evitar cookie grande (limite 4KB)
+        try:
+            tmp_res = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
+            json.dump(resultados, tmp_res, default=str)
+            tmp_res.close()
+            session["ultimo_resultado_path"] = tmp_res.name
+        except Exception as e:
+            log.error("Erro ao salvar resultados: %s", e)
+
+        total_bruto   = round(sum(r["bruto"]   for r in resultados), 2)
+        total_liquido = round(sum(r["liquido"] for r in resultados), 2)
+        total_taxa    = round(sum(r["taxa"]    for r in resultados), 2)
+        conciliados   = sum(1 for r in resultados if r["status"] == "CONCILIADO")
+
+        # Serializar com default=str para garantir que date/Decimal não quebrem
+        resp_data = {
+            "total":             len(resultados),
+            "conciliados":       conciliados,
+            "nao_encontrados":   len(resultados) - conciliados,
+            "total_bruto":       total_bruto,
+            "total_liquido":     total_liquido,
+            "total_taxa":        total_taxa,
+            "ca_conectado":      ca_conectado(),
+            "parcelas_ca_total": len(parcelas_ca),
+            "resultados":        resultados,
+        }
+        resp_json = json.dumps(resp_data, default=str, ensure_ascii=False)
+        return app.response_class(resp_json, mimetype="application/json")
+
+    except Exception as e:
+        log.error("Erro inesperado em /processar: %s", e, exc_info=True)
+        return jsonify({"erro": f"Erro interno: {e}"}), 500
 
 
 @app.route("/atualizar-ca", methods=["POST"])
