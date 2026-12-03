@@ -821,13 +821,15 @@ TMPL_INDEX = TMPL_BASE.replace(
           Cruza cada venda do relatório Stone com a conta a receber correspondente no Conta Azul
           e <strong>atualiza automaticamente</strong> a taxa e o valor líquido via API.
         </p>
-        <label class="upload-area d-block" id="uploadAreaConc" for="arquivoConc" style="cursor:pointer">
+        <div class="upload-area" id="uploadAreaConc">
           <i class="bi bi-file-earmark-spreadsheet display-5 text-success mb-2"></i>
-          <p class="mb-1 fw-semibold">Arraste o relatório Stone aqui ou clique para selecionar</p>
-          <p class="text-muted small">Excel (.xlsx) ou CSV exportado da Stone</p>
+          <p class="mb-2 fw-semibold">Arraste o relatório Stone aqui</p>
+          <label for="arquivoConc" class="btn btn-outline-success btn-sm mb-1" style="cursor:pointer">
+            <i class="bi bi-folder2-open me-1"></i>Selecionar arquivo Excel / CSV
+          </label>
           <input type="file" id="arquivoConc" accept=".xlsx,.xls,.csv" style="display:none">
-        </label>
-        <div id="nomeConc" class="mt-2 text-muted small" style="display:none"></div>
+        </div>
+        <div id="nomeConc" class="mt-2 fw-semibold" style="display:none;color:#00C851"></div>
         <div class="d-flex gap-2 mt-3">
           <button class="btn btn-stone px-4" id="btnProcessar" disabled>
             <i class="bi bi-search me-1"></i>Buscar e Cruzar
