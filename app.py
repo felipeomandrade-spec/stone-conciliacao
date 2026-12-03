@@ -28,10 +28,41 @@ from openpyxl.utils import get_column_letter
 
 # ─── App ──────────────────────────────────────────────────────────────────────
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "dev-local-mude-em-prod")
+# SECRET_KEY fixo e forte — garante que cookies sobrevivem a reinicializações do Render
+app.secret_key = os.environ.get("SECRET_KEY", "mixshop-stone-ca-2024-fixo-k9x7mQ3pLv")
+app.config["SESSION_COOKIE_SECURE"]   = False   # Render já usa HTTPS no proxy
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = 86400 * 30  # 30 dias
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger(__name__)
+
+# ─── Persistência de tokens CA em arquivo (sobrevive reinicializações do Render) ──
+_TOKENS_FILE = os.path.join(tempfile.gettempdir(), "ca_tokens.json")
+
+def _salvar_tokens(access_token: str, refresh_token: str):
+    try:
+        with open(_TOKENS_FILE, "w") as f:
+            json.dump({"access_token": access_token, "refresh_token": refresh_token}, f)
+    except Exception as e:
+        log.error("Erro ao salvar tokens: %s", e)
+
+def _carregar_tokens():
+    try:
+        if os.path.exists(_TOKENS_FILE):
+            with open(_TOKENS_FILE) as f:
+                d = json.load(f)
+            return d.get("access_token", ""), d.get("refresh_token", "")
+    except Exception as e:
+        log.error("Erro ao carregar tokens: %s", e)
+    return "", ""
+
+def _limpar_tokens():
+    try:
+        if os.path.exists(_TOKENS_FILE):
+            os.unlink(_TOKENS_FILE)
+    except Exception: pass
 
 # ─── Jobs em background (evita timeout do Render de 30s) ──────────────────────
 _jobs = {}          # job_id -> {"status": "pendente"|"ok"|"erro", "data": ..., "ts": float}
@@ -202,12 +233,14 @@ def _ca_basic_auth() -> str:
 
 
 def _ca_bearer() -> dict:
-    token = session.get("ca_access_token", "")
+    token = _get_ca_access_token()
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
 def _refresh_token_se_necessario():
-    refresh = session.get("ca_refresh_token")
+    refresh = session.get("ca_refresh_token", "")
+    if not refresh:
+        _, refresh = _carregar_tokens()
     if not refresh:
         return False
     try:
@@ -222,8 +255,12 @@ def _refresh_token_se_necessario():
         )
         if r.ok:
             d = r.json()
-            session["ca_access_token"]  = d["access_token"]
-            session["ca_refresh_token"] = d.get("refresh_token", refresh)
+            new_at = d["access_token"]
+            new_rt = d.get("refresh_token", refresh)
+            session.permanent = True
+            session["ca_access_token"]  = new_at
+            session["ca_refresh_token"] = new_rt
+            _salvar_tokens(new_at, new_rt)
             return True
     except Exception as e:
         log.error("Erro ao renovar token: %s", e)
@@ -1215,8 +1252,19 @@ def requer_login(f):
     return decorated
 
 
+def _get_ca_access_token() -> str:
+    """Obtém token CA da session ou do arquivo persistido."""
+    t = session.get("ca_access_token", "")
+    if not t:
+        t, r = _carregar_tokens()
+        if t:
+            session.permanent = True
+            session["ca_access_token"]  = t
+            session["ca_refresh_token"] = r
+    return t
+
 def ca_conectado() -> bool:
-    return bool(session.get("ca_access_token"))
+    return bool(_get_ca_access_token())
 
 
 # ─── Rotas ────────────────────────────────────────────────────────────────────
@@ -1231,6 +1279,7 @@ def pagina_login():
         senha_ok   = os.environ.get("APP_SENHA") or os.environ.get("APP_PASSWORD", "mixshop2024")
         usuario_ok = os.environ.get("APP_USUARIO", "admin")
         if (not u or u == usuario_ok) and s == senha_ok:
+            session.permanent = True
             session["usuario"] = u or usuario_ok
             return redirect(url_for("index"))
         erro = "Usuário ou senha incorretos."
@@ -1312,8 +1361,12 @@ def callback():
         )
         r.raise_for_status()
         d = r.json()
-        session["ca_access_token"]  = d["access_token"]
-        session["ca_refresh_token"] = d.get("refresh_token", "")
+        new_at = d["access_token"]
+        new_rt = d.get("refresh_token", "")
+        session.permanent = True
+        session["ca_access_token"]  = new_at
+        session["ca_refresh_token"] = new_rt
+        _salvar_tokens(new_at, new_rt)
         session.pop("oauth_state", None)
         flash("Conta Azul conectado com sucesso! ✅", "success")
     except Exception as e:
@@ -1328,6 +1381,7 @@ def callback():
 def desconectar_ca():
     session.pop("ca_access_token",  None)
     session.pop("ca_refresh_token", None)
+    _limpar_tokens()
     flash("Conta Azul desconectado.", "info")
     return redirect(url_for("index"))
 
@@ -1493,9 +1547,11 @@ def processar():
     except Exception as e:
         return jsonify({"erro": f"Erro ao salvar arquivo: {e}"}), 500
 
-    # Capturar tokens da session para usar no background thread
+    # Capturar tokens — da session ou do arquivo persistido
     access_token  = session.get("ca_access_token", "")
     refresh_token = session.get("ca_refresh_token", "")
+    if not access_token:
+        access_token, refresh_token = _carregar_tokens()
 
     job_id = secrets.token_hex(16)
     with _jobs_lock:
