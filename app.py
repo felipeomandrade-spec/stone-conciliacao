@@ -821,12 +821,12 @@ TMPL_INDEX = TMPL_BASE.replace(
           Cruza cada venda do relatório Stone com a conta a receber correspondente no Conta Azul
           e <strong>atualiza automaticamente</strong> a taxa e o valor líquido via API.
         </p>
-        <div class="upload-area" id="uploadAreaConc" onclick="document.getElementById('arquivoConc').click()">
+        <label class="upload-area d-block" id="uploadAreaConc" for="arquivoConc" style="cursor:pointer">
           <i class="bi bi-file-earmark-spreadsheet display-5 text-success mb-2"></i>
-          <p class="mb-1 fw-semibold">Arraste o relatório Stone aqui</p>
+          <p class="mb-1 fw-semibold">Arraste o relatório Stone aqui ou clique para selecionar</p>
           <p class="text-muted small">Excel (.xlsx) ou CSV exportado da Stone</p>
           <input type="file" id="arquivoConc" accept=".xlsx,.xls,.csv" style="display:none">
-        </div>
+        </label>
         <div id="nomeConc" class="mt-2 text-muted small" style="display:none"></div>
         <div class="d-flex gap-2 mt-3">
           <button class="btn btn-stone px-4" id="btnProcessar" disabled>
@@ -853,12 +853,12 @@ TMPL_INDEX = TMPL_BASE.replace(
           Gera planilha formatada (3 abas: Detalhe, Por Recebimento, Resumo) sem precisar conectar o CA.
         </p>
         <form action="{{ url_for('gerar_planilha') }}" method="POST" enctype="multipart/form-data">
-          <div class="upload-area mb-3" onclick="document.getElementById('arquivoPlilha').click()" style="padding:1.5rem">
+          <label class="upload-area d-block mb-3" for="arquivoPlilha" style="padding:1.5rem;cursor:pointer">
             <i class="bi bi-table text-success mb-1 fs-3"></i>
-            <p class="mb-0 small fw-semibold">Selecionar arquivo Stone</p>
+            <p class="mb-0 small fw-semibold">Clique aqui para selecionar o arquivo Stone</p>
             <input type="file" id="arquivoPlilha" name="arquivo" accept=".xlsx,.xls,.csv"
                    style="display:none" onchange="this.form.querySelector('button').disabled=false; this.form.querySelector('span').textContent=this.files[0].name">
-          </div>
+          </label>
           <span class="text-muted small d-block mb-2" style="min-height:1.2em"></span>
           <button type="submit" class="btn btn-outline-success w-100" disabled>
             <i class="bi bi-download me-1"></i>Baixar Planilha
