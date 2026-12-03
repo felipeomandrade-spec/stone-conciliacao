@@ -12,6 +12,8 @@ import logging
 import os
 import secrets
 import tempfile
+import threading
+import time
 import unicodedata
 from datetime import date, timedelta
 from functools import wraps
@@ -30,6 +32,18 @@ app.secret_key = os.environ.get("SECRET_KEY", "dev-local-mude-em-prod")
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger(__name__)
+
+# ─── Jobs em background (evita timeout do Render de 30s) ──────────────────────
+_jobs = {}          # job_id -> {"status": "pendente"|"ok"|"erro", "data": ..., "ts": float}
+_jobs_lock = threading.Lock()
+
+def _limpar_jobs_antigos():
+    """Remove jobs com mais de 10 minutos."""
+    agora = time.time()
+    with _jobs_lock:
+        expirados = [k for k, v in _jobs.items() if agora - v["ts"] > 600]
+        for k in expirados:
+            del _jobs[k]
 
 # ─── Conta Azul OAuth2 ────────────────────────────────────────────────────────
 CA_CLIENT_ID     = os.environ.get("CA_CLIENT_ID",     "76ign1707cn1v2qb6lgutfk7m9")
@@ -940,6 +954,20 @@ window._handleFile = function(f) {
   if (btn)   { btn.disabled = false; }
 };
 
+async function _aguardarJob(jobId) {
+  // Polling até job terminar (máx 5 min)
+  const ini = Date.now();
+  while (Date.now() - ini < 300000) {
+    await new Promise(r => setTimeout(r, 2500));
+    const r = await fetch('/status/' + jobId);
+    if (r.status === 202) continue; // ainda pendente
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.erro || 'Erro no processamento');
+    return d;
+  }
+  throw new Error('Tempo esgotado. Tente novamente.');
+}
+
 document.addEventListener('DOMContentLoaded', function() {
   const btn = document.getElementById('btnProcessar');
   if (btn) {
@@ -951,13 +979,17 @@ document.addEventListener('DOMContentLoaded', function() {
       document.getElementById('resultado').style.display = 'none';
       btn.disabled = true;
       try {
-        const r = await fetch('/processar', {method:'POST', body:fd});
-        const d = await r.json();
-        if (d.erro) { alert('Erro: ' + d.erro); return; }
+        // 1) Envia arquivo e recebe job_id imediatamente
+        const r0 = await fetch('/processar', {method:'POST', body:fd});
+        const j0 = await r0.json();
+        if (j0.erro) { alert('Erro: ' + j0.erro); return; }
+        if (!j0.job_id) { alert('Resposta inesperada do servidor.'); return; }
+        // 2) Aguarda conclusão via polling
+        const d = await _aguardarJob(j0.job_id);
         dadosGlobais = d;
         renderizar(d);
       } catch(e) {
-        alert('Erro de comunicação: ' + e);
+        alert('Erro de comunicacao: ' + e);
       } finally {
         document.getElementById('loading').style.display = 'none';
         btn.disabled = false;
@@ -1300,66 +1332,125 @@ def desconectar_ca():
     return redirect(url_for("index"))
 
 
-@app.route("/processar", methods=["POST"])
-@requer_login
-def processar():
+def _ca_bearer_tokens(access_token: str) -> dict:
+    """Versão sem session para uso em background threads."""
+    return {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+
+
+def _refresh_token_bg(refresh_token: str):
+    """Renova token sem depender de session. Retorna (novo_access, novo_refresh) ou (None, None)."""
     try:
-        arquivo = request.files.get("arquivo")
-        if not arquivo or not arquivo.filename:
-            return jsonify({"erro": "Nenhum arquivo enviado."}), 400
+        r = requests.post(
+            CA_TOKEN_URL,
+            headers={"Authorization": _ca_basic_auth(), "Content-Type": "application/x-www-form-urlencoded"},
+            data={"grant_type": "refresh_token", "refresh_token": refresh_token},
+            timeout=30,
+        )
+        if r.ok:
+            d = r.json()
+            return d["access_token"], d.get("refresh_token", refresh_token)
+    except Exception as e:
+        log.error("Erro ao renovar token (bg): %s", e)
+    return None, None
 
-        ext = arquivo.filename.lower().rsplit(".", 1)[-1]
-        if ext not in ("xlsx", "xls", "csv"):
-            return jsonify({"erro": "Envie um arquivo .xlsx ou .csv da Stone."}), 400
 
-        tmp_path = None
+def buscar_parcelas_ca_bg(data_de: date, data_ate: date, access_token: str, refresh_token: str) -> list:
+    """Versão de buscar_parcelas_ca sem depender de session Flask."""
+    parcelas = []
+    pagina   = 1
+    tamanho  = 100
+    max_pag  = 30
+    data_ate_ext = data_ate + timedelta(days=7)
+
+    while pagina <= max_pag:
+        params = {
+            "pagina":              pagina,
+            "tamanho_pagina":      tamanho,
+            "data_vencimento_de":  str(data_de),
+            "data_vencimento_ate": str(data_ate_ext),
+            "status":              ["EM_ABERTO", "ATRASADO"],
+        }
         try:
-            with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tmp:
-                arquivo.save(tmp.name)
-                tmp_path = tmp.name
+            hdrs = _ca_bearer_tokens(access_token)
+            r = requests.get(f"{CA_API_BASE}/v1/financeiro/eventos-financeiros/contas-a-receber/buscar",
+                             headers=hdrs, params=params, timeout=15)
+            if r.status_code == 401 and refresh_token:
+                new_at, new_rt = _refresh_token_bg(refresh_token)
+                if new_at:
+                    access_token, refresh_token = new_at, new_rt
+                    hdrs = _ca_bearer_tokens(access_token)
+                    r = requests.get(f"{CA_API_BASE}/v1/financeiro/eventos-financeiros/contas-a-receber/buscar",
+                                     headers=hdrs, params=params, timeout=15)
+            r.raise_for_status()
+            data = r.json()
+        except Exception as e:
+            log.error("buscar_parcelas_ca_bg pag %d: %s", pagina, e)
+            break
+
+        items = data if isinstance(data, list) else data.get("resultado") or data.get("items") or []
+        if not items:
+            break
+        parcelas.extend(items)
+        total_paginas = data.get("total_paginas") if isinstance(data, dict) else None
+        if total_paginas and pagina >= total_paginas:
+            break
+        if len(items) < tamanho:
+            break
+        pagina += 1
+
+    log.info("buscar_parcelas_ca_bg: %d parcelas em %d paginas", len(parcelas), pagina)
+    return parcelas
+
+
+def _processar_em_background(job_id: str, tmp_path: str, ext: str, access_token: str, refresh_token: str):
+    """Executa o processamento pesado fora do request para evitar timeout do Render (30s)."""
+    try:
+        # Ler arquivo Stone
+        try:
             df = ler_stone(tmp_path)
         except Exception as e:
-            log.error("Erro ao ler arquivo Stone: %s", e)
-            return jsonify({"erro": f"Erro ao ler arquivo: {e}"}), 500
+            log.error("Job %s: erro ao ler Stone: %s", job_id, e)
+            with _jobs_lock:
+                _jobs[job_id] = {"status": "erro", "data": {"erro": f"Erro ao ler arquivo: {e}"}, "ts": time.time()}
+            return
         finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except Exception:
-                    pass
+            try: os.unlink(tmp_path)
+            except Exception: pass
 
         if df.empty:
-            return jsonify({"erro": "Nenhuma venda APROVADA encontrada."}), 400
+            with _jobs_lock:
+                _jobs[job_id] = {"status": "erro", "data": {"erro": "Nenhuma venda APROVADA encontrada."}, "ts": time.time()}
+            return
 
         data_min = df["data_venda"].min()
         data_max = df["data_venda"].max()
 
+        # Buscar parcelas CA usando tokens diretamente (sem session)
         parcelas_ca = []
-        if ca_conectado():
+        if access_token:
             try:
-                parcelas_ca = buscar_parcelas_ca(data_min, data_max)
-                log.info("Parcelas CA encontradas: %d", len(parcelas_ca))
+                parcelas_ca = buscar_parcelas_ca_bg(data_min, data_max, access_token, refresh_token)
+                log.info("Job %s: %d parcelas CA", job_id, len(parcelas_ca))
             except Exception as e:
-                log.error("Erro buscar parcelas CA: %s", e)
-                # Continua sem parcelas CA em vez de falhar
+                log.error("Job %s: erro buscar CA: %s", job_id, e)
 
         resultados = cruzar(df, parcelas_ca)
 
-        # Salvar em arquivo temporário para evitar cookie grande (limite 4KB)
+        # Salvar resultados em arquivo temporário
+        tmp_res_path = None
         try:
             tmp_res = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
             json.dump(resultados, tmp_res, default=str)
             tmp_res.close()
-            session["ultimo_resultado_path"] = tmp_res.name
+            tmp_res_path = tmp_res.name
         except Exception as e:
-            log.error("Erro ao salvar resultados: %s", e)
+            log.error("Job %s: erro salvar resultados: %s", job_id, e)
 
         total_bruto   = round(sum(r["bruto"]   for r in resultados), 2)
         total_liquido = round(sum(r["liquido"] for r in resultados), 2)
         total_taxa    = round(sum(r["taxa"]    for r in resultados), 2)
         conciliados   = sum(1 for r in resultados if r["status"] == "CONCILIADO")
 
-        # Serializar com default=str para garantir que date/Decimal não quebrem
         resp_data = {
             "total":             len(resultados),
             "conciliados":       conciliados,
@@ -1367,16 +1458,84 @@ def processar():
             "total_bruto":       total_bruto,
             "total_liquido":     total_liquido,
             "total_taxa":        total_taxa,
-            "ca_conectado":      ca_conectado(),
+            "ca_conectado":      bool(access_token),
             "parcelas_ca_total": len(parcelas_ca),
             "resultados":        resultados,
+            "_tmp_path":         tmp_res_path,  # para /status guardar no session
         }
-        resp_json = json.dumps(resp_data, default=str, ensure_ascii=False)
-        return app.response_class(resp_json, mimetype="application/json")
+        with _jobs_lock:
+            _jobs[job_id] = {"status": "ok", "data": resp_data, "ts": time.time()}
+        log.info("Job %s concluido: %d resultados", job_id, len(resultados))
 
     except Exception as e:
-        log.error("Erro inesperado em /processar: %s", e, exc_info=True)
-        return jsonify({"erro": f"Erro interno: {e}"}), 500
+        log.error("Job %s: erro inesperado: %s", job_id, e, exc_info=True)
+        with _jobs_lock:
+            _jobs[job_id] = {"status": "erro", "data": {"erro": f"Erro interno: {e}"}, "ts": time.time()}
+
+
+@app.route("/processar", methods=["POST"])
+@requer_login
+def processar():
+    _limpar_jobs_antigos()
+    arquivo = request.files.get("arquivo")
+    if not arquivo or not arquivo.filename:
+        return jsonify({"erro": "Nenhum arquivo enviado."}), 400
+
+    ext = arquivo.filename.lower().rsplit(".", 1)[-1]
+    if ext not in ("xlsx", "xls", "csv"):
+        return jsonify({"erro": "Envie um arquivo .xlsx ou .csv da Stone."}), 400
+
+    # Salvar arquivo imediatamente (antes de retornar da request)
+    try:
+        with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tmp:
+            arquivo.save(tmp.name)
+            tmp_path = tmp.name
+    except Exception as e:
+        return jsonify({"erro": f"Erro ao salvar arquivo: {e}"}), 500
+
+    # Capturar tokens da session para usar no background thread
+    access_token  = session.get("ca_access_token", "")
+    refresh_token = session.get("ca_refresh_token", "")
+
+    job_id = secrets.token_hex(16)
+    with _jobs_lock:
+        _jobs[job_id] = {"status": "pendente", "data": None, "ts": time.time()}
+
+    t = threading.Thread(
+        target=_processar_em_background,
+        args=(job_id, tmp_path, ext, access_token, refresh_token),
+        daemon=True,
+    )
+    t.start()
+
+    # Retorna imediatamente com o job_id — frontend fará polling
+    return jsonify({"job_id": job_id}), 202
+
+
+@app.route("/status/<job_id>")
+@requer_login
+def status_job(job_id: str):
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+    if job is None:
+        return jsonify({"erro": "Job não encontrado."}), 404
+
+    if job["status"] == "pendente":
+        return jsonify({"status": "pendente"}), 202
+
+    if job["status"] == "erro":
+        return jsonify(job["data"]), 500
+
+    # ok — guardar path no session e retornar dados
+    data = dict(job["data"])
+    tmp_path = data.pop("_tmp_path", None)
+    if tmp_path:
+        session["ultimo_resultado_path"] = tmp_path
+    # Limpar job da memória após entrega
+    with _jobs_lock:
+        _jobs.pop(job_id, None)
+    resp_json = json.dumps(data, default=str, ensure_ascii=False)
+    return app.response_class(resp_json, mimetype="application/json")
 
 
 @app.route("/atualizar-ca", methods=["POST"])
