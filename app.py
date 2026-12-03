@@ -934,7 +934,7 @@ window._handleFile = function(f) {
   _arquivoConc = f;
   const nomEl = document.getElementById('nomeConc');
   const btn   = document.getElementById('btnProcessar');
-  if (nomEl) { nomEl.textContent = '📄 ' + f.name + ' (' + (f.size/1024).toFixed(0) + ' KB)'; nomEl.style.display = 'block'; }
+  if (nomEl) { nomEl.textContent = f.name + ' (' + (f.size/1024).toFixed(0) + ' KB)'; nomEl.style.display = 'block'; }
   if (btn)   { btn.disabled = false; }
 };
 
@@ -1035,7 +1035,7 @@ if (btnSel) {
 
 async function executarAtualizacao(ids) {
   const label = ids.length ? ids.length + ' parcela(s) selecionada(s)' : 'TODAS as parcelas conciliadas';
-  if (!confirm('Atualizar ' + label + ' no Conta Azul com taxa e valor líquido da Stone?\n\nEssa ação não pode ser desfeita.')) return;
+  if (!confirm('Atualizar ' + label + ' no Conta Azul com taxa e valor liquido da Stone? Essa acao nao pode ser desfeita.')) return;
   if (btnTudo) btnTudo.disabled = true;
   if (btnSel)  btnSel.disabled  = true;
   try {
@@ -1047,7 +1047,7 @@ async function executarAtualizacao(ids) {
     const res = await r.json();
     if (res.erro) { alert('Erro: ' + res.erro); return; }
     let msg = '✅ ' + res.atualizados + ' parcela(s) atualizada(s) no Conta Azul.';
-    if (res.erros.length) msg += '\n\n⚠️ ' + res.erros.length + ' erro(s) — verifique o log.';
+    if (res.erros.length) msg += ' | ' + res.erros.length + ' erro(s) - verifique o log.';
     alert(msg);
     location.reload();
   } catch(e) {
@@ -1335,7 +1335,11 @@ def processar():
             log.error("Erro buscar parcelas: %s", e)
 
     resultados = cruzar(df, parcelas_ca)
-    session["ultimo_resultado"] = json.dumps(resultados, default=str)
+    # Salvar em arquivo temporário para evitar cookie grande (limite 4KB)
+    tmp_res = tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8")
+    json.dump(resultados, tmp_res, default=str)
+    tmp_res.close()
+    session["ultimo_resultado_path"] = tmp_res.name
 
     total_bruto   = round(sum(r["bruto"]   for r in resultados), 2)
     total_liquido = round(sum(r["liquido"] for r in resultados), 2)
@@ -1364,11 +1368,12 @@ def atualizar_ca_route():
     dados = request.json or {}
     ids_sel = set(dados.get("ids", []))
 
-    ultimo = session.get("ultimo_resultado")
-    if not ultimo:
+    path = session.get("ultimo_resultado_path")
+    if not path or not os.path.exists(path):
         return jsonify({"erro": "Processe um arquivo primeiro."}), 400
 
-    resultados = json.loads(ultimo)
+    with open(path, "r", encoding="utf-8") as f:
+        resultados = json.load(f)
     atualizados = 0
     erros = []
 
@@ -1399,7 +1404,11 @@ def atualizar_ca_route():
             r["erro_patch"] = f"HTTP {res['status']}: {res['body']}"
             erros.append({"id": r["ca_id"], "erro": r["erro_patch"]})
 
-    session["ultimo_resultado"] = json.dumps(resultados, default=str)
+    # Atualizar arquivo temporário com resultados atualizados
+    path = session.get("ultimo_resultado_path")
+    if path and os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(resultados, f, default=str)
 
     return jsonify({
         "atualizados": atualizados,
@@ -1411,11 +1420,12 @@ def atualizar_ca_route():
 @app.route("/exportar")
 @requer_login
 def exportar():
-    ultimo = session.get("ultimo_resultado")
-    if not ultimo:
+    path = session.get("ultimo_resultado_path")
+    if not path or not os.path.exists(path):
         flash("Processe um arquivo primeiro.", "warning")
         return redirect(url_for("index"))
-    resultados = json.loads(ultimo)
+    with open(path, "r", encoding="utf-8") as f:
+        resultados = json.load(f)
     buf = exportar_xlsx_conciliacao(resultados)
     return send_file(buf, as_attachment=True,
                      download_name="conciliacao_stone.xlsx",
