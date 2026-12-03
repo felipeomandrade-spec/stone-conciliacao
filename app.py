@@ -821,13 +821,18 @@ TMPL_INDEX = TMPL_BASE.replace(
           Cruza cada venda do relatório Stone com a conta a receber correspondente no Conta Azul
           e <strong>atualiza automaticamente</strong> a taxa e o valor líquido via API.
         </p>
-        <div class="upload-area" id="uploadAreaConc">
+        <div class="upload-area" id="uploadAreaConc"
+             ondragover="event.preventDefault();this.classList.add('drag')"
+             ondragleave="this.classList.remove('drag')"
+             ondrop="event.preventDefault();this.classList.remove('drag');window._handleFile(event.dataTransfer.files[0])">
           <i class="bi bi-file-earmark-spreadsheet display-5 text-success mb-2"></i>
           <p class="mb-2 fw-semibold">Arraste o relatório Stone aqui</p>
-          <label for="arquivoConc" class="btn btn-outline-success btn-sm mb-1" style="cursor:pointer">
+          <label style="cursor:pointer;display:inline-block;padding:.4rem 1rem;border:1px solid #00C851;border-radius:6px;color:#00C851;font-size:.9rem;margin-top:.3rem">
             <i class="bi bi-folder2-open me-1"></i>Selecionar arquivo Excel / CSV
+            <input type="file" id="arquivoConc" accept=".xlsx,.xls,.csv"
+                   style="position:absolute;width:1px;height:1px;opacity:0"
+                   onchange="window._handleFile(this.files[0])">
           </label>
-          <input type="file" id="arquivoConc" accept=".xlsx,.xls,.csv" style="display:none">
         </div>
         <div id="nomeConc" class="mt-2 fw-semibold" style="display:none;color:#00C851"></div>
         <div class="d-flex gap-2 mt-3">
@@ -921,46 +926,45 @@ TMPL_INDEX = TMPL_BASE.replace(
 </div>
 
 <script>
-const area = document.getElementById('uploadAreaConc');
-const inp  = document.getElementById('arquivoConc');
-const btn  = document.getElementById('btnProcessar');
-const nomEl= document.getElementById('nomeConc');
 let dadosGlobais = null;
+let _arquivoConc = null;
 
-['dragover','dragenter'].forEach(e => area.addEventListener(e, ev => { ev.preventDefault(); area.classList.add('drag'); }));
-['dragleave','drop'].forEach(e => area.addEventListener(e, () => area.classList.remove('drag')));
-area.addEventListener('drop', ev => {
-  ev.preventDefault();
-  if (ev.dataTransfer.files[0]) { inp.files = ev.dataTransfer.files; selecionou(ev.dataTransfer.files[0]); }
-});
-inp.addEventListener('change', () => inp.files[0] && selecionou(inp.files[0]));
+window._handleFile = function(f) {
+  if (!f) return;
+  _arquivoConc = f;
+  const nomEl = document.getElementById('nomeConc');
+  const btn   = document.getElementById('btnProcessar');
+  if (nomEl) { nomEl.textContent = '📄 ' + f.name + ' (' + (f.size/1024).toFixed(0) + ' KB)'; nomEl.style.display = 'block'; }
+  if (btn)   { btn.disabled = false; }
+};
 
-function selecionou(f) {
-  nomEl.textContent = '📄 ' + f.name + ' — ' + (f.size/1024).toFixed(1) + ' KB';
-  nomEl.style.display = 'block';
-  btn.disabled = false;
-}
-
-btn.addEventListener('click', async () => {
-  if (!inp.files[0]) return;
-  const fd = new FormData();
-  fd.append('arquivo', inp.files[0]);
-  document.getElementById('loading').style.display = 'block';
-  document.getElementById('resultado').style.display = 'none';
-  btn.disabled = true;
-  try {
-    const r = await fetch('/processar', {method:'POST', body:fd});
-    const d = await r.json();
-    if (d.erro) { alert('Erro: ' + d.erro); return; }
-    dadosGlobais = d;
-    renderizar(d);
-  } catch(e) {
-    alert('Erro de comunicação: ' + e);
-  } finally {
-    document.getElementById('loading').style.display = 'none';
-    btn.disabled = false;
+document.addEventListener('DOMContentLoaded', function() {
+  const btn = document.getElementById('btnProcessar');
+  if (btn) {
+    btn.addEventListener('click', async () => {
+      if (!_arquivoConc) { alert('Selecione um arquivo primeiro.'); return; }
+      const fd = new FormData();
+      fd.append('arquivo', _arquivoConc);
+      document.getElementById('loading').style.display = 'block';
+      document.getElementById('resultado').style.display = 'none';
+      btn.disabled = true;
+      try {
+        const r = await fetch('/processar', {method:'POST', body:fd});
+        const d = await r.json();
+        if (d.erro) { alert('Erro: ' + d.erro); return; }
+        dadosGlobais = d;
+        renderizar(d);
+      } catch(e) {
+        alert('Erro de comunicação: ' + e);
+      } finally {
+        document.getElementById('loading').style.display = 'none';
+        btn.disabled = false;
+      }
+    });
   }
 });
+
+// btn click handled in DOMContentLoaded above
 
 function fmt(v) {
   return 'R$ ' + Number(v).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
