@@ -991,13 +991,35 @@ window._handleFile = function(f) {
   if (btn)   { btn.disabled = false; }
 };
 
-async function _aguardarJob(jobId) {
-  // Polling até job terminar (máx 5 min)
+async function _enviarEAguardar(arquivo) {
+  // Envia arquivo e aguarda resultado via polling — reenvia se job sumir (ex: restart do servidor)
   const ini = Date.now();
+  let jobId = null;
+  let tentativas = 0;
+  const MAX_TENTATIVAS = 2;
+
+  const _enviar = async () => {
+    const fd = new FormData();
+    fd.append('arquivo', arquivo);
+    const r0 = await fetch('/processar', {method:'POST', body:fd});
+    const j0 = await r0.json();
+    if (j0.erro) throw new Error(j0.erro);
+    if (!j0.job_id) throw new Error('Resposta inesperada do servidor.');
+    return j0.job_id;
+  };
+
+  jobId = await _enviar();
+
   while (Date.now() - ini < 300000) {
     await new Promise(r => setTimeout(r, 2500));
     const r = await fetch('/status/' + jobId);
     if (r.status === 202) continue; // ainda pendente
+    if (r.status === 404 && tentativas < MAX_TENTATIVAS) {
+      // Servidor reiniciou — reenviar arquivo automaticamente
+      tentativas++;
+      jobId = await _enviar();
+      continue;
+    }
     const d = await r.json();
     if (!r.ok) throw new Error(d.erro || 'Erro no processamento');
     return d;
@@ -1010,19 +1032,11 @@ document.addEventListener('DOMContentLoaded', function() {
   if (btn) {
     btn.addEventListener('click', async () => {
       if (!_arquivoConc) { alert('Selecione um arquivo primeiro.'); return; }
-      const fd = new FormData();
-      fd.append('arquivo', _arquivoConc);
       document.getElementById('loading').style.display = 'block';
       document.getElementById('resultado').style.display = 'none';
       btn.disabled = true;
       try {
-        // 1) Envia arquivo e recebe job_id imediatamente
-        const r0 = await fetch('/processar', {method:'POST', body:fd});
-        const j0 = await r0.json();
-        if (j0.erro) { alert('Erro: ' + j0.erro); return; }
-        if (!j0.job_id) { alert('Resposta inesperada do servidor.'); return; }
-        // 2) Aguarda conclusão via polling
-        const d = await _aguardarJob(j0.job_id);
+        const d = await _enviarEAguardar(_arquivoConc);
         dadosGlobais = d;
         renderizar(d);
       } catch(e) {
