@@ -1389,7 +1389,15 @@ def callback():
 
     return redirect(url_for("index"))
 
-
+@app.route("/oauth-relay")
+def oauth_relay():
+    """Relay OAuth code from Conta Azul to local server."""
+    code = request.args.get("code", "")
+    state = request.args.get("state", "")
+    if not code:
+        return "Código não recebido.", 400
+    local_url = f"http://localhost:7474/oauth-relay?code={code}&state={state}"
+    return redirect(local_url)
 @app.route("/desconectar-ca")
 @requer_login
 def desconectar_ca():
